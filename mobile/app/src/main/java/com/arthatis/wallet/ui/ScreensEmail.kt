@@ -91,7 +91,7 @@ fun EmailSyncScreen(vm: AppViewModel) {
                 AppTextField(port, { port = it.filter(Char::isDigit).take(5) }, "Port", Modifier.weight(1f), keyboard = KeyboardType.Number)
             }
             AppTextField(senders, { senders = it }, tr("Pengirim yang dipantau (satu per baris)", "Watched senders (one per line)"), singleLine = false,
-                supporting = tr("Potongan alamat pengirim, mis. klikbca.com, gopay, ovo.id. Email lain diabaikan.", "Part of the sender address, e.g. klikbca.com, gopay, ovo.id. Other email is ignored."))
+                supporting = tr("Potongan alamat pengirim, mis. klikbca.com, gopay, ovo.id. Email lain diabaikan.", "Part of the sender address, e.g. chase.com, paypal.com, revolut.com. Other email is ignored."))
             testResult?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it == ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(tr("Tes koneksi", "Test connection"), {
