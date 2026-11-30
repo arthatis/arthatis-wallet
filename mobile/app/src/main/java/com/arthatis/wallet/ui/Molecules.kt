@@ -66,7 +66,27 @@ import com.arthatis.wallet.core.Wallet
 import com.arthatis.wallet.core.WalletKind
 import com.arthatis.wallet.core.legacyIcon
 
-fun categoryIcon(key: String?): ImageVector = when (key) {
+/** Icons belong to top-level categories only; keys look like `exp:belanja` (sub-categories have no icon of their own). */
+fun categoryIcon(key: String?): ImageVector {
+    val prefix = key?.substringBefore(':', "")
+    val slug = key?.substringAfter(':', "")?.substringBefore('/')
+    if (prefix == "trf") return Icons.Rounded.SwapHoriz
+    return when (slug) {
+        "makanan-minuman" -> Icons.Rounded.Restaurant
+        "belanja" -> Icons.Rounded.ShoppingBag
+        "tagihan" -> Icons.Rounded.Bolt
+        "transportasi" -> Icons.Rounded.DirectionsCar
+        "hiburan" -> Icons.Rounded.Movie
+        "keluarga" -> Icons.Rounded.Home
+        "kesehatan" -> Icons.Rounded.MedicalServices
+        "cicilan" -> Icons.Rounded.CreditCard
+        "tabungan" -> Icons.Rounded.Savings
+        "acara-sosial" -> Icons.Rounded.CardGiftcard
+        else -> legacyCategoryIcon(key)
+    }
+}
+
+private fun legacyCategoryIcon(key: String?): ImageVector = when (key) {
     "food" -> Icons.Rounded.Restaurant
     "shopping" -> Icons.Rounded.ShoppingBag
     "bills" -> Icons.Rounded.Bolt
@@ -165,12 +185,12 @@ fun TxRow(title: String, supporting: String, amount: String, income: Boolean, ic
 
 /** M/WalletCard: Personal (secondaryContainer icon) or Shared (tertiaryContainer icon). */
 @Composable
-fun WalletCard(name: String, meta: String?, extra: String?, balance: String, icon: ImageVector, modifier: Modifier = Modifier, shared: Boolean = false, tint: Color? = null, onClick: (() -> Unit)? = null) {
-    AppCard(modifier, onClick) {
+fun WalletCard(name: String, meta: String?, extra: String?, balance: String, icon: ImageVector, modifier: Modifier = Modifier, shared: Boolean = false, tint: Color? = null, compact: Boolean = false, onClick: (() -> Unit)? = null) {
+    AppCard(modifier, onClick, padding = if (compact) 12.dp else 16.dp) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val amountMax = maxWidth * 0.55f
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                LeadingIcon(icon, 48.dp, if (shared) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer, tint)
+            val amountMax = maxWidth * (if (compact) 0.4f else 0.55f)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                LeadingIcon(icon, if (compact) 36.dp else 48.dp, if (shared) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer, tint)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!meta.isNullOrBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

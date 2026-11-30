@@ -1,5 +1,6 @@
 // Financial report for a date range, printed to PDF by the browser (no library). Same numbers as the phone's report.
 import { Rates, balance, formatMinor, live, totalBalance, type Ledger, type Tx, type Wallet } from "./model";
+import { categoryLabel } from "./categories";
 import { esc, lang, t } from "./ui";
 
 export interface ReportCategory { categoryId: string | null; minor: number; count: number }
@@ -55,14 +56,14 @@ const day = (ms: number) => new Date(ms).toLocaleDateString(lang() === "en" ? "e
 
 /** Opens the report in a print window; the browser's "Save as PDF" makes the file. */
 export function printReport(r: Report, l: Ledger) {
-  const cat = (id: string | null) => (id && l.categories.find((c) => c.id === id)?.name) || t("Tanpa kategori", "Uncategorised");
+  const cat = (id: string | null) => { const k = id ? l.categories.find((c) => c.id === id) : undefined; return k ? categoryLabel(k, lang() === "en") : t("Tanpa kategori", "Uncategorised"); };
   const wName = (id: string | null) => (id && l.wallets.find((w) => w.id === id)?.name) || "?";
   const f = (n: number, sign: "none" | "plus" | "minus" = "none") => esc(formatMinor(n, r.currency, sign));
   const catRows = (xs: ReportCategory[], total: number) => xs.length ? xs.map((c) => `<tr><td>${esc(cat(c.categoryId))} <span class="m">(${c.count})${total ? ` · ${((c.minor * 100) / total).toFixed(1)}%` : ""}</span></td><td class="r">${f(c.minor)}</td></tr>`).join("") : `<tr><td class="m">${t("Tidak ada data.", "No data.")}</td><td></td></tr>`;
   const kindName = (k: Tx["kind"]) => (k === "expense" ? t("Pengeluaran", "Expense") : k === "income" ? t("Pemasukan", "Income") : t("Transfer", "Transfer"));
   const txRow = (x: Tx) => {
     const w = l.wallets.find((y) => y.id === x.walletId); const toW = l.wallets.find((y) => y.id === x.toWalletId);
-    const desc = x.kind === "transfer" ? `${x.note || "Transfer"} → ${wName(x.toWalletId)}${x.feeMinor ? ` (fee ${formatMinor(x.feeMinor, toW?.currency ?? r.currency)})` : ""}` : x.note || cat(x.categoryId);
+    const desc = x.kind === "transfer" ? `${x.note || "Transfer"} → ${wName(x.toWalletId)}${x.feeMinor ? ` (fee ${formatMinor(x.feeMinor, toW?.currency ?? r.currency)})` : ""}` : x.note || cat(x.subCategoryId || x.categoryId || null);
     return `<tr><td>${day(x.occurredAt)}</td><td>${esc(desc)}</td><td>${esc(w?.name ?? "?")}</td><td class="r">${esc(formatMinor(x.amountMinor, w?.currency ?? r.currency, x.kind === "income" ? "plus" : x.kind === "expense" ? "minus" : "none"))}</td></tr>`;
   };
   // Grouped by category: a header row with count and subtotal (report currency), then that category's transactions.

@@ -38,7 +38,7 @@ class ArchiveTest {
 
     @Test fun csvEscapesAndFormats() {
         val csv = toCsv(data).trim().lines()
-        assertEquals("date,wallet,kind,category,amount,currency,to_wallet,to_amount,note", csv[0])
+        assertEquals("date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory", csv[0])
         assertTrue(csv[1].contains("\"Bakso, \"\"Pak Kumis\"\"\""))
         assertTrue(csv[1].contains(",25000,IDR,"))
     }

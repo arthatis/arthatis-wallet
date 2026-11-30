@@ -1,4 +1,8 @@
 // Port of the Kotlin `core` model/ledger. Field names match the JSON the phone writes.
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
+import { DEFAULT_CATEGORIES, type CategoryIcon } from "./categories";
+
 export type WalletKind = "rekening" | "tunai" | "ewallet" | "investasi" | "biasa" | "kartu";
 export type EntryKind = "expense" | "income" | "transfer";
 export type Frequency = "daily" | "weekly" | "monthly" | "yearly";
@@ -6,12 +10,18 @@ export type Frequency = "daily" | "weekly" | "monthly" | "yearly";
 interface Syncable { id: string; updatedAt: number; deletedAt: number | null }
 /** creditLimitMinor/dueDay: credit cards only. The limit is information, never a balance. */
 export interface Wallet extends Syncable { name: string; kind: WalletKind; currency: string; openingMinor: number; position: number; icon?: string | null; color?: string | null; creditLimitMinor?: number | null; dueDay?: number | null }
-export interface Category extends Syncable { key: string | null; name: string; kind: EntryKind; color: string; hidden: boolean; position: number }
+/**
+ * parentId set = sub-category (no colour or icon of its own: it inherits the root's colour). Missing or null = root category.
+ * icon: roots only; a CategoryIcon name, null/missing = derived from the key (see categoryIconName).
+ */
+export interface Category extends Syncable { key: string | null; name: string; kind: EntryKind; color: string; hidden: boolean; position: number; parentId?: string | null; icon?: CategoryIcon | null }
 export interface Tx extends Syncable {
   walletId: string; toWalletId: string | null; categoryId: string | null; kind: EntryKind; amountMinor: number;
   toAmountMinor: number | null; rate: string | null; note: string; occurredAt: number; recurringId: string | null;
   /** Transfers: fee taken from what the recipient gets (destination currency); toAmountMinor is already net of it. */
   feeMinor?: number | null;
+  /** Optional sub-category. categoryId is always the parent (root) category. Missing = null. */
+  subCategoryId?: string | null;
 }
 export interface Recurring extends Syncable {
   name: string; walletId: string; categoryId: string; kind: EntryKind; amountMinor: number; frequency: Frequency;
@@ -216,10 +226,10 @@ export const dayStart = (ms: number) => Math.floor(ms / 86_400_000) * 86_400_000
  * from [receivedMinor] (gross, destination currency; the rate is derived). An optional fee is taken from the recipient.
  */
 export function buildTransfer(from: Wallet, to: Wallet, minor: number, rates: Rates, manualRate: number | null, at: number,
-  opts: { receivedMinor?: number | null; feeMinor?: number; categoryId?: string | null } = {}): Tx | null {
+  opts: { receivedMinor?: number | null; feeMinor?: number; categoryId?: string | null; subCategoryId?: string | null } = {}): Tx | null {
   const fee = opts.feeMinor ?? 0;
   if (from.id === to.id || minor <= 0 || fee < 0) return null;
-  const base = { id: newId(), walletId: from.id, toWalletId: to.id, categoryId: opts.categoryId ?? null, kind: "transfer" as const, amountMinor: minor, note: "", occurredAt: at, recurringId: null, updatedAt: 0, deletedAt: null, feeMinor: fee > 0 ? fee : null };
+  const base = { id: newId(), walletId: from.id, toWalletId: to.id, categoryId: opts.categoryId ?? null, subCategoryId: opts.subCategoryId ?? null, kind: "transfer" as const, amountMinor: minor, note: "", occurredAt: at, recurringId: null, updatedAt: 0, deletedAt: null, feeMinor: fee > 0 ? fee : null };
   if (from.currency === to.currency) return minor - fee < 0 ? null : { ...base, toAmountMinor: minor - fee, rate: null };
   let gross: number | null; let rate: number | null;
   if (opts.receivedMinor) { gross = opts.receivedMinor; rate = rateFromAmounts(minor, from.currency, gross, to.currency); }
@@ -244,13 +254,120 @@ export interface ArchiveData {
   recurring: Recurring[]; rates: RateOverride[]; profile: Profile | null; sharedWallets: string[];
 }
 
+/** Same header as the phone. The 9-column header (before sub-categories) is still accepted on import. */
+const CSV_HEADER = "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note";
+const CSV_HEADER_SUB = `${CSV_HEADER},subcategory`;
+
 export function toCsv(l: Ledger): string {
   const w = new Map(l.wallets.map((x) => [x.id, x])); const c = new Map(l.categories.map((x) => [x.id, x]));
   const q = (s: string) => `"${s.replaceAll('"', '""')}"`;
-  const rows = ["date,wallet,kind,category,amount,currency,to_wallet,to_amount,note"];
+  const rows = [CSV_HEADER_SUB];
   for (const t of [...live(l.txs)].sort((a, b) => a.occurredAt - b.occurredAt)) {
     const src = w.get(t.walletId); const cur = src?.currency ?? "IDR"; const dst = t.toWalletId ? w.get(t.toWalletId) : undefined;
-    rows.push([new Date(t.occurredAt).toISOString().slice(0, 10), q(src?.name ?? ""), t.kind, q(c.get(t.categoryId ?? "")?.name ?? ""), toMajor(t.amountMinor, cur), src?.currency ?? "", q(dst?.name ?? ""), t.toAmountMinor != null && dst ? toMajor(t.toAmountMinor, dst.currency) : "", q(t.note)].join(","));
+    rows.push([new Date(t.occurredAt).toISOString().slice(0, 10), q(src?.name ?? ""), t.kind, q(c.get(t.categoryId ?? "")?.name ?? ""), toMajor(t.amountMinor, cur), src?.currency ?? "", q(dst?.name ?? ""), t.toAmountMinor != null && dst ? toMajor(t.toAmountMinor, dst.currency) : "", q(t.note), q(c.get(t.subCategoryId ?? "")?.name ?? "")].join(","));
   }
   return rows.join("\n") + "\n";
+}
+
+/** Splits one CSV line: quoted fields, `""` inside quotes, commas inside quotes. Mirror of the phone's splitCsv. */
+function splitCsv(line: string): string[] {
+  const out: string[] = []; let cur = ""; let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quoted && ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (ch === "," && !quoted) { out.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** Same ids as stableId() in the phone's Archive.kt: prefix + first 10 bytes of SHA-256(parts joined by NUL), lowercase hex. */
+export function stableId(prefix: string, ...parts: string[]): string {
+  return prefix + bytesToHex(sha256(utf8ToBytes(parts.join("\u0000")))).slice(0, 20);
+}
+
+/**
+ * Reads the CSV written by toCsv (9 or 10 columns). Wallets and categories are matched by name and created when missing.
+ * A sub-category column creates or reuses a sub under the row's category. Ids come from the row (stableId, same as the phone), so importing the same file twice adds nothing.
+ * Roots are matched by kind + name, sub-categories by parent + name. Mirror of csvToArchive in the phone's Archive.kt.
+ */
+export function csvToArchive(csv: string, l: Ledger): ArchiveData | null {
+  const rows = csv.split(/\r?\n/).filter((r) => r.trim() !== "");
+  const header = rows[0]?.trim();
+  if (header !== CSV_HEADER && header !== CSV_HEADER_SUB) return null;
+  const now = Date.now();
+  const out: ArchiveData = { version: 1, createdAt: now, device: "CSV", wallets: [], categories: [], transactions: [], recurring: [], rates: [], profile: null, sharedWallets: [] };
+  const wallets = new Map<string, Wallet>(l.wallets.filter((w) => w.deletedAt === null).map((w) => [w.name, w]));
+  // Existing live categories, so a row points at them instead of creating a copy. Roots: by kind + name; subs: by parent id + name.
+  const cats = new Map<string, Category>();
+  for (const k of l.categories) if (k.deletedAt === null) cats.set(k.parentId ? `sub|${k.parentId}|${k.name}` : `root|${k.kind}|${k.name}`, k);
+  const wallet = (name: string, currency: string): Wallet => {
+    let w = wallets.get(name);
+    if (!w) { w = { id: stableId("w", name, currency), name, kind: "biasa", currency, openingMinor: 0, position: wallets.size, updatedAt: now, deletedAt: null }; wallets.set(name, w); out.wallets.push(w); }
+    return w;
+  };
+  const category = (name: string, kind: EntryKind, parent?: Category): Category => {
+    const key = parent ? `sub|${parent.id}|${name}` : `root|${kind}|${name}`;
+    const found = cats.get(key); if (found) return found;
+    const d = parent ? undefined : DEFAULT_CATEGORIES.find((x) => x.parent === null && x.kind === kind && x.name.toLowerCase() === name.toLowerCase());
+    const k: Category = parent
+      ? { id: stableId("c", parent.id, name), key: null, name, kind, color: parent.color, hidden: false, position: 100 + cats.size, updatedAt: now, deletedAt: null, parentId: parent.id }
+      : d ? { id: `cat_${d.key}`, key: d.key, name: d.name, kind: d.kind, color: d.color, hidden: false, position: 0, updatedAt: 0, deletedAt: null, parentId: null }
+      : { id: stableId("c", name), key: null, name, kind, color: "#717970", hidden: false, position: 100 + cats.size, updatedAt: now, deletedAt: null, parentId: null };
+    cats.set(key, k); out.categories.push(k);
+    return k;
+  };
+  // A transfer's destination wallet has no currency column: take it from rows where that wallet is the source.
+  const sourceCurrency = new Map<string, string>();
+  for (const line of rows.slice(1)) { const f = splitCsv(line); if (f.length >= 9 && f[1]?.trim()) sourceCurrency.set(f[1]!, f[5]?.trim() ? f[5]! : "IDR"); }
+  const txs: Tx[] = [];
+  rows.slice(1).forEach((line, i) => {
+    const f = splitCsv(line); if (f.length < 9) return;
+    const kind = f[2] as EntryKind; if (!["expense", "income", "transfer"].includes(kind)) return;
+    const cur = f[5]?.trim() ? f[5]! : "IDR"; const day = Date.parse(`${f[0]}T00:00:00Z`); const amount = parseFloat(f[4]!);
+    if (!isFinite(day) || !isFinite(amount)) return;
+    const from = wallet(f[1]!, cur);
+    const to = f[6]?.trim() ? wallet(f[6]!, sourceCurrency.get(f[6]!) ?? "IDR") : null;
+    const toAmount = f[7]?.trim() ? parseFloat(f[7]!) : NaN;
+    const cat = f[3]?.trim() ? category(f[3]!, kind) : null;
+    const subName = f[9]?.trim() ? f[9]! : null;
+    const sub = cat && subName ? category(subName, kind, cat) : null;
+    txs.push({
+      id: stableId("t", line, String(i)), walletId: from.id, toWalletId: to?.id ?? null, categoryId: cat?.id ?? null, subCategoryId: sub?.id ?? null,
+      kind, amountMinor: toMinor(amount, cur), toAmountMinor: isFinite(toAmount) ? toMinor(toAmount, to?.currency ?? cur) : null,
+      rate: null, note: f[8] ?? "", occurredAt: day, recurringId: null, updatedAt: now, deletedAt: null,
+    });
+  });
+  out.transactions = txs;
+  return out;
+}
+
+const txSig = (t: Tx) => JSON.stringify([t.walletId, t.toWalletId, t.categoryId, t.subCategoryId ?? null, t.kind, t.amountMinor, t.toAmountMinor, t.note, dayStart(t.occurredAt)]);
+
+/**
+ * Run after csvToArchive (which already points rows at the local wallets and categories by name). Drops every incoming
+ * transaction identical to a live local one, one-to-one, so importing your own export changes nothing. The signature is
+ * the phone's (wallet, to-wallet, category, kind, amount, to-amount, note, day) plus the sub-category.
+ * Mirror of reconcileCsv in the phone's Archive.kt.
+ */
+export function reconcileCsv(incoming: ArchiveData, local: Ledger): ArchiveData {
+  const seen = new Map<string, number>();
+  for (const t of live(local.txs)) { const k = txSig(t); seen.set(k, (seen.get(k) ?? 0) + 1); }
+  const transactions = incoming.transactions.filter((t) => {
+    const k = txSig(t); const n = seen.get(k) ?? 0;
+    if (n > 0) { seen.set(k, n - 1); return false; }
+    return true;
+  });
+  const wallets = new Set(live(local.wallets).map((w) => w.id)); const categories = new Set(live(local.categories).map((c) => c.id));
+  return { ...incoming, wallets: incoming.wallets.filter((w) => !wallets.has(w.id)), categories: incoming.categories.filter((c) => !categories.has(c.id)), transactions };
+}
+
+/**
+ * Saves an edited transfer from the transaction dialog. Only its category, sub-category, note and date change; the wallets,
+ * amounts, rate and fee stay as they were (the dialog does not offer them for transfers).
+ */
+export function editTransfer(tx: Tx, edit: { categoryId: string | null; subCategoryId: string | null; note: string; occurredAt: number }): Tx {
+  return { ...tx, kind: "transfer", categoryId: edit.categoryId, subCategoryId: edit.subCategoryId, note: edit.note, occurredAt: edit.occurredAt };
 }

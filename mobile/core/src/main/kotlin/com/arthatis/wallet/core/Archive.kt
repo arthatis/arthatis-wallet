@@ -67,7 +67,7 @@ fun toCsv(data: ArchiveData): String {
     val wallets = data.wallets.associateBy { it.id }
     val cats = data.categories.associateBy { it.id }
     fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
-    val sb = StringBuilder("date,wallet,kind,category,amount,currency,to_wallet,to_amount,note\n")
+    val sb = StringBuilder("date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory\n")
     data.transactions.filter { it.deletedAt == null }.sortedBy { it.occurredAt }.forEach { t ->
         val w = wallets[t.walletId]
         val cur = w?.currency ?: ""
@@ -77,7 +77,8 @@ fun toCsv(data: ArchiveData): String {
             .append(toMajor(t.amountMinor, cur.ifBlank { "IDR" }).stripTrailingZeros().toPlainString()).append(',').append(cur).append(',')
             .append(q(t.toWalletId?.let { wallets[it]?.name } ?: "")).append(',')
             .append(t.toAmountMinor?.let { toMajor(it, wallets[t.toWalletId]?.currency ?: "IDR").stripTrailingZeros().toPlainString() } ?: "").append(',')
-            .append(q(t.note)).append('\n')
+            .append(q(t.note)).append(',')
+            .append(q(t.subCategoryId?.let { cats[it]?.name } ?: "")).append('\n')
     }
     return sb.toString()
 }
@@ -109,17 +110,21 @@ private fun stableId(prefix: String, vararg parts: String): String {
  */
 fun csvToArchive(csv: String, now: Long): ArchiveData? {
     val rows = csv.lines().filter { it.isNotBlank() }
-    if (rows.isEmpty() || rows[0].trim() != "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note") return null
+    val header = rows.firstOrNull()?.trim()
+    if (header != "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note" && header != "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory") return null
     val wallets = linkedMapOf<String, Wallet>(); val cats = linkedMapOf<String, Category>(); val txs = mutableListOf<Tx>()
     fun wallet(name: String, currency: String) = wallets.getOrPut(name) { Wallet(stableId("w", name, currency), name, WalletKind.biasa, currency, 0, wallets.size, now) }
-    fun category(name: String, kind: EntryKind) = cats.getOrPut(name) {
-        val d = defaultCategories.firstOrNull { it.name.equals(name, true) }
-        if (d != null) Category("cat_${d.key}", d.key, d.name, d.kind, d.color, false, 0, 0) else Category(stableId("c", name), null, name, kind, "#717970", false, 100 + cats.size, now)
+    fun category(name: String, kind: EntryKind, parent: Category? = null) = cats.getOrPut(if (parent == null) name else "${parent.name}/$name") {
+        val d = defaultCategories.firstOrNull { it.parent == null && it.kind == kind && it.name.equals(name, true) }
+        if (parent != null) Category(stableId("c", parent.id, name), null, name, kind, parent.color, false, 100 + cats.size, now, parentId = parent.id)
+        else if (d != null) Category("cat_${d.key}", d.key, d.name, d.kind, d.color, false, 0, 0)
+        else Category(stableId("c", name), null, name, kind, "#717970", false, 100 + cats.size, now)
     }
     // A transfer's destination wallet has no currency column: take it from rows where that wallet is the source.
     val sourceCurrency = rows.drop(1).mapNotNull { l -> splitCsv(l).takeIf { it.size >= 9 && it[1].isNotBlank() }?.let { it[1] to it[5].ifBlank { "IDR" } } }.toMap()
     rows.drop(1).forEachIndexed { index, line ->
         val f = splitCsv(line); if (f.size < 9) return@forEachIndexed
+        val subName = f.getOrNull(9)?.takeIf { it.isNotBlank() }
         val kind = runCatching { EntryKind.valueOf(f[2]) }.getOrNull() ?: return@forEachIndexed
         val currency = f[5].ifBlank { "IDR" }
         val day = runCatching { java.time.LocalDate.parse(f[0]) }.getOrNull() ?: return@forEachIndexed
@@ -128,7 +133,8 @@ fun csvToArchive(csv: String, now: Long): ArchiveData? {
         val to = f[6].takeIf { it.isNotBlank() }?.let { wallet(it, sourceCurrency[it] ?: "IDR") }
         val toAmount = f[7].toBigDecimalOrNull()?.let { runCatching { toMinor(it, to?.currency ?: currency) }.getOrNull() }
         val cat = f[3].takeIf { it.isNotBlank() }?.let { category(it, kind) }
-        txs += Tx(stableId("t", line, index.toString()), from.id, to?.id, cat?.id, kind, amount, toAmount, null, f[8], epochMillis(day), null, now)
+        val sub = if (cat != null && subName != null) category(subName, kind, cat) else null
+        txs += Tx(stableId("t", line, index.toString()), from.id, to?.id, cat?.id, kind, amount, toAmount, null, f[8], epochMillis(day), null, now, subCategoryId = sub?.id)
     }
     return ArchiveData(createdAt = now, device = "CSV", wallets = wallets.values.toList(), categories = cats.values.toList(), transactions = txs)
 }
@@ -139,12 +145,18 @@ fun csvToArchive(csv: String, now: Long): ArchiveData? {
  */
 fun reconcileCsv(incoming: ArchiveData, local: ArchiveData): ArchiveData {
     val walletMap = incoming.wallets.associate { w -> w.id to (local.wallets.firstOrNull { it.name.equals(w.name, true) && it.deletedAt == null } ?: w) }
+    // Match by kind and name (sub-categories also by parent name), so an income "Tagihan" never lands on the expense root.
+    fun parentName(c: Category, all: List<Category>) = all.firstOrNull { it.id == c.parentId }?.name
     val catMap = incoming.categories.associate { c ->
-        c.id to (local.categories.firstOrNull { it.deletedAt == null && (it.name.equals(c.name, true) || (c.key != null && it.key == c.key)) } ?: c)
+        val match = local.categories.firstOrNull { l ->
+            l.deletedAt == null && (c.key != null && l.key == c.key || (l.kind == c.kind && l.name.equals(c.name, true) && (l.parentId == null) == (c.parentId == null)
+                && (c.parentId == null || parentName(l, local.categories).equals(parentName(c, incoming.categories), true))))
+        }
+        c.id to (match ?: c)
     }
     val seen = local.transactions.filter { it.deletedAt == null }.map { sig(it) }.toMutableList()
     val txs = incoming.transactions.mapNotNull { t ->
-        val m = t.copy(walletId = walletMap[t.walletId]?.id ?: t.walletId, toWalletId = t.toWalletId?.let { walletMap[it]?.id ?: it }, categoryId = t.categoryId?.let { catMap[it]?.id ?: it })
+        val m = t.copy(walletId = walletMap[t.walletId]?.id ?: t.walletId, toWalletId = t.toWalletId?.let { walletMap[it]?.id ?: it }, categoryId = t.categoryId?.let { catMap[it]?.id ?: it }, subCategoryId = t.subCategoryId?.let { catMap[it]?.id ?: it })
         val key = sig(m)
         if (seen.remove(key)) null else m
     }

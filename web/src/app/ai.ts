@@ -15,7 +15,16 @@ export const loadApiKey = async () => { const b = await loadSecret("aiKey"); ret
 export interface Draft { kind: "expense" | "income" | "transfer"; amountMinor: number; categoryId: string | null; walletId: string; toWalletId?: string; note: string }
 export type Reply = { type: "draft"; draft: Draft } | { type: "answer"; text: string } | { type: "none" };
 
-const WORDS: Record<string, string> = { makan: "food", lunch: "food", kopi: "food", bakso: "food", grab: "transport", gojek: "transport", bensin: "fuel", bbm: "fuel", belanja: "shopping", tokopedia: "shopping", listrik: "bills", pln: "bills", tagihan: "bills", sewa: "home", netflix: "fun", bioskop: "fun", obat: "health", dokter: "health", gaji: "salary" };
+/** Keyword → default category key. Same entries and order as the phone's `keywords` in ChatDraft.kt. */
+const WORDS: Record<string, string> = {
+  lunch: "exp:makanan-minuman", makan: "exp:makanan-minuman", food: "exp:makanan-minuman", kopi: "exp:makanan-minuman", bakso: "exp:makanan-minuman",
+  grab: "exp:transportasi", gojek: "exp:transportasi", transport: "exp:transportasi", ojek: "exp:transportasi",
+  bensin: "exp:transportasi", bbm: "exp:transportasi", shell: "exp:transportasi", fuel: "exp:transportasi",
+  tokopedia: "exp:belanja", shopping: "exp:belanja", belanja: "exp:belanja",
+  listrik: "exp:tagihan", pln: "exp:tagihan", bill: "exp:tagihan", tagihan: "exp:tagihan", sewa: "exp:tagihan", rent: "exp:tagihan",
+  netflix: "exp:hiburan", movie: "exp:hiburan", bioskop: "exp:hiburan",
+  obat: "exp:kesehatan", dokter: "exp:kesehatan", apotek: "exp:kesehatan", kesehatan: "exp:kesehatan",
+};
 
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Wallet named in [text], ignoring case, spaces and punctuation; the longest name wins ("BCA Syariah" over "BCA"). */
@@ -44,7 +53,11 @@ export function parseDraft(text: string, l: Ledger, currency: string): Draft | n
   const mult = { jt: 1e6, juta: 1e6, rb: 1e3, ribu: 1e3, k: 1e3 }[(m[2] ?? "").toLowerCase() as "k"] ?? 1;
   const transfer = parseTransfer(text, l, (cur) => toMinor(parseFloat(m[1]!.replace(",", ".")) * mult, cur || currency)); if (transfer) return transfer;
   const lower = text.toLowerCase(); const key = Object.entries(WORDS).find(([w]) => lower.includes(w))?.[1];
-  const cat = live(l.categories).find((c) => c.key === key); if (!cat) return null;
+  // Same as the phone's parseChat: visible roots only; a keyword picks by key, otherwise a root whose name appears in the sentence.
+  // Transfer roots are left out here, since a draft without a destination wallet cannot be saved as a transfer.
+  const roots = live(l.categories).filter((c) => !c.parentId && !c.hidden && c.kind !== "transfer");
+  const cat = (key ? roots.find((c) => c.key === key) : undefined) ?? roots.find((c) => lower.includes(c.name.toLowerCase()));
+  if (!cat) return null;
   const wallet = matchWallet(lower, l) ?? live(l.wallets)[0]; if (!wallet) return null;
   return { kind: cat.kind === "income" ? "income" : "expense", amountMinor: toMinor(parseFloat(m[1]!.replace(",", ".")) * mult, wallet.currency || currency), categoryId: cat.id, walletId: wallet.id, note: text };
 }

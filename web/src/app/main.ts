@@ -160,8 +160,9 @@ function settingsPage(c: P.Ctx): string {
     <div class="section-title">${t("Mata uang utama", "Main currency")}</div><div class="chips">${CURRENCIES.map((x) => `<button class="chip" data-act="primary" data-cur="${x.code}" aria-pressed="${c.currency === x.code}">${x.code} ${x.symbol}</button>`).join("")}</div>
     <div class="section-title">${t("Tema & bahasa", "Theme & language")}</div><div class="chips">${["light", "dark", "system"].map((v) => `<button class="chip" data-act="theme" data-v="${v}" aria-pressed="${theme() === v}">${v === "light" ? t("Terang", "Light") : v === "dark" ? t("Gelap", "Dark") : t("Sistem", "System")}</button>`).join("")}</div><div class="chips"><button class="chip" data-act="lang" data-v="id" aria-pressed="${lang() === "id"}">Indonesia</button><button class="chip" data-act="lang" data-v="en" aria-pressed="${lang() === "en"}">English</button></div>
     <button class="btn outlined" data-act="go" data-page="security" style="width:fit-content">${icon("lock")}${t("Keamanan & enkripsi", "Security & encryption")}</button></div>
-  <div class="card"><div class="section-title">${t("Mata uang & kurs", "Currency & rates")}</div>${["USD", "SGD", "MYR", "EUR"].map((a) => `<div class="row"><span class="texts"><b>${a}/IDR</b><span class="muted small">${c.rates.isManual(a, "IDR") ? t("Manual", "Manual") : t("Otomatis · API", "Automatic · API")}</span></span><button class="btn text sm" data-act="edit-rate" data-cur="${a}">${rate(a)}</button></div>`).join("")}<p class="muted small">${t("Kosongkan nilai untuk kembali ke kurs API.", "Clear a value to return to the API rate.")}</p><button class="btn tonal" data-act="refresh-rates" style="width:fit-content">${t("Perbarui kurs", "Refresh rates")}</button><p class="muted small">Arthatis Wallet v${pkg.version} · AGPL-3.0</p></div></div>
-  <div style="margin-top:16px">${P.recurringSection(c)}</div>`;
+  <div class="card"><div class="section-title">${t("Mata uang & kurs", "Currency & rates")}</div>${["USD", "SGD", "MYR", "EUR"].map((a) => `<div class="row"><span class="texts"><b>${a}/IDR</b><span class="muted small">${c.rates.isManual(a, "IDR") ? t("Manual", "Manual") : t("Otomatis · API", "Automatic · API")}</span></span><button class="btn text sm" data-act="edit-rate" data-cur="${a}">${rate(a)}</button></div>`).join("")}<p class="muted small">${t("Kosongkan nilai untuk kembali ke kurs API.", "Clear a value to return to the API rate.")}</p><button class="btn tonal" data-act="refresh-rates" style="width:fit-content">${t("Perbarui kurs", "Refresh rates")}</button><p class="muted small">Arthatis Wallet v${pkg.version}</p></div></div>
+  <div style="margin-top:16px">${P.recurringSection(c)}</div>
+  <div style="margin-top:16px">${P.categoriesSection(c)}</div>`;
 }
 
 function securityPage(): string {
@@ -204,6 +205,9 @@ function wire(c: P.Ctx) {
     "edit-budgets": () => void P.budgetsDialog(c),
     "export-arthatis": () => void P.exportArthatis(c),
     "export-csv": () => P.exportCsv(c),
+    "cat-hide": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) session.put(ENTITY.category, { ...k, hidden: !k.hidden }); },
+    "cat-add-sub": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) void P.subCategoryDialog(c, k); },
+    "cat-edit": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k && !k.parentId) void P.categoryDialog(c, k); },
     "open-group": (el) => void openGroupById(el.dataset.id!),
     "back-groups": () => { openGroup = null; render(); },
     "reload-groups": () => void refreshGroups(),
@@ -288,7 +292,7 @@ async function boot() {
   if (!(await session.restore())) { await renderLogin(); return; }
   render();
   if (!subscribed) { subscribed = true; onChange(() => { if (session.linked) render(); }); setInterval(() => void session.sync(), 30_000); }
-  void (async () => { apiRates = await fetchRates(); await session.loadInfo(); await loadSessions(); await session.sync(); render(); if (page === "bareng") void refreshGroups(); if (page === "admin") void refreshAdmin(); })();
+  void (async () => { apiRates = await fetchRates(); await session.loadInfo(); await loadSessions(); if (await session.sync()) P.ensureDefaultCategories(); render(); if (page === "bareng") void refreshGroups(); if (page === "admin") void refreshAdmin(); })();
 }
 
 window.addEventListener("hashchange", () => {

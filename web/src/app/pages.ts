@@ -1,11 +1,12 @@
 import * as C from "./crypto";
 import { barChart, donut, lineChart } from "./charts";
 import {
-  ENTITY, Rates, balance, buildTransfer, evaluate, evaluateAmount, amountText, WALLET_ICONS, WALLET_COLORS, walletIconKey, investmentTotal, creditTotal, cashTotal, formatCompact, compactOf, flow, formatMinor, live, monthRange, newId, pairKey, spendByCategory, toCsv, toMinor, totalBalance, dayStart,
-  CURRENCIES, type ArchiveData, type Category, type EntryKind, type Frequency, type Ledger, type Recurring, type Tx, type Wallet, type WalletKind,
+  ENTITY, Rates, balance, buildTransfer, editTransfer, evaluate, evaluateAmount, amountText, WALLET_ICONS, WALLET_COLORS, walletIconKey, investmentTotal, creditTotal, cashTotal, formatCompact, compactOf, flow, formatMinor, live, monthRange, newId, pairKey, spendByCategory, toCsv, toMinor, totalBalance, dayStart,
+  CURRENCIES, csvToArchive, reconcileCsv, type ArchiveData, type Category, type EntryKind, type Frequency, type Ledger, type Recurring, type Tx, type Wallet, type WalletKind,
 } from "./model";
+import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIconName, categoryLabel, categoryWrites, rootCategories, rootEdit, subCategories, type CategoryIcon } from "./categories";
 import { session } from "./session";
-import { confirmDialog, dialog, download, esc, field, icon, select, t, toast } from "./ui";
+import { categoryIcon, confirmDialog, dialog, download, esc, field, icon, lang, select, t, toast } from "./ui";
 import { fetchRates } from "./rates";
 
 export interface Ctx { ledger: Ledger; rates: Rates; currency: string; navigate: (page: string) => void; rerender: () => void }
@@ -14,23 +15,29 @@ const KIND: Partial<Record<WalletKind, [string, string]>> = { biasa: ["Tunai", "
 const kindLabel = (k: WalletKind) => t(...(KIND[k] ?? KIND.biasa!));
 /** Old rekening/tunai/ewallet wallets count as regular. */
 const typeOf = (k: WalletKind): WalletKind => (k === "investasi" || k === "kartu" ? k : "biasa");
-const EN_CAT: Record<string, string> = { food: "Food", shopping: "Shopping", bills: "Bills", transport: "Transport", fuel: "Fuel", fun: "Entertainment", home: "Home", health: "Health", salary: "Salary", other_income: "Income", transfer: "Transfer" };
-const catName = (c?: Category) => !c ? t("Tanpa kategori", "Uncategorised") : document.documentElement.lang === "en" && c.key && EN_CAT[c.key] ? EN_CAT[c.key]! : c.name;
+/** Shown name: the stored (Indonesian) name, or the English label for default categories when the UI is in English. */
+const catName = (c?: Category) => !c ? t("Tanpa kategori", "Uncategorised") : categoryLabel(c, lang() === "en");
 const dateLong = (ms: number) => new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en" : "id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(ms);
 const dateShort = (ms: number) => new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en" : "id-ID", { day: "numeric", month: "short", timeZone: "UTC" }).format(ms);
 const monthShort = (ms: number) => new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en" : "id-ID", { month: "short", timeZone: "UTC" }).format(ms);
 const monthLong = (ms: number) => new Intl.DateTimeFormat(document.documentElement.lang === "en" ? "en" : "id-ID", { month: "long", year: "numeric", timeZone: "UTC" }).format(ms);
 const sign = (k: EntryKind) => (k === "income" ? "plus" : k === "expense" ? "minus" : "none") as "plus" | "minus" | "none";
-const iconFor = (c?: Category) => (c?.key === "food" ? "food" : c?.key === "transfer" ? "swap" : c?.kind === "income" ? "wallet" : "cat");
+/** Only root categories have icons; a sub-category shows its parent's icon (the tx's categoryId is always the root). */
+const iconFor = (c?: Category) => (c ? categoryIcon(categoryIconName(c)) : icon("cat"));
+/** Label of a transaction's category: the sub-category when set, else the category. */
+export const txCategoryName = (tx: Tx, l: Ledger) => {
+  const sub = tx.subCategoryId ? l.categories.find((x) => x.id === tx.subCategoryId) : undefined;
+  return sub ? catName(sub) : catName(l.categories.find((x) => x.id === tx.categoryId));
+};
 
 export function txRow(tx: Tx, l: Ledger, edit = true): string {
   const w = l.wallets.find((x) => x.id === tx.walletId); const c = l.categories.find((x) => x.id === tx.categoryId);
-  const cur = w?.currency ?? "IDR";
-  const title = tx.note || (tx.kind === "transfer" ? t("Transfer", "Transfer") : catName(c));
+  const cur = w?.currency ?? "IDR"; const label = txCategoryName(tx, l);
+  const title = tx.note || (tx.kind === "transfer" ? t("Transfer", "Transfer") : label);
   const to = tx.toWalletId ? l.wallets.find((x) => x.id === tx.toWalletId) : undefined;
   const fee = tx.feeMinor ? ` · fee ${formatMinor(tx.feeMinor, to?.currency ?? cur)}` : "";
-  const sub = tx.kind === "transfer" ? `${w?.name ?? "?"} → ${to?.name ?? "?"}${fee} · ${dateShort(tx.occurredAt)}` : `${catName(c)} · ${w?.name ?? "?"} · ${dateShort(tx.occurredAt)}`;
-  return `<${edit ? `button data-act="edit-tx" data-id="${tx.id}"` : "div"} class="row"><span class="icon">${icon(iconFor(c))}</span><span class="texts"><b>${esc(title)}</b><span class="muted small">${esc(sub)}</span></span><span class="amount ${tx.kind === "income" ? "in" : ""}">${esc(formatMinor(tx.amountMinor, cur, sign(tx.kind)))}</span></${edit ? "button" : "div"}>`;
+  const sub = tx.kind === "transfer" ? `${w?.name ?? "?"} → ${to?.name ?? "?"}${fee} · ${dateShort(tx.occurredAt)}` : `${label} · ${w?.name ?? "?"} · ${dateShort(tx.occurredAt)}`;
+  return `<${edit ? `button data-act="edit-tx" data-id="${tx.id}"` : "div"} class="row"><span class="icon">${iconFor(c)}</span><span class="texts"><b>${esc(title)}</b><span class="muted small">${esc(sub)}</span></span><span class="amount ${tx.kind === "income" ? "in" : ""}">${esc(formatMinor(tx.amountMinor, cur, sign(tx.kind)))}</span></${edit ? "button" : "div"}>`;
 }
 
 /** Cash/investment wallets by balance (in the main currency), highest first, then credit cards. Same as the phone. */
@@ -112,7 +119,7 @@ function budgetCard(c: Ctx, from: number, until: number): string {
 // --- Transactions -------------------------------------------------------------------------------
 export function transactions(c: Ctx, state: { q: string; f: string }): string {
   const q = state.q.trim().toLowerCase(); const l = c.ledger;
-  const items = live(l.txs).filter((x) => (state.f === "all" || (state.f === "income" && x.kind === "income") || (state.f === "expense" && x.kind === "expense")) && (!q || x.note.toLowerCase().includes(q) || l.wallets.find((w) => w.id === x.walletId)?.name.toLowerCase().includes(q) || catName(l.categories.find((k) => k.id === x.categoryId)).toLowerCase().includes(q)));
+  const items = live(l.txs).filter((x) => (state.f === "all" || (state.f === "income" && x.kind === "income") || (state.f === "expense" && x.kind === "expense")) && (!q || x.note.toLowerCase().includes(q) || l.wallets.find((w) => w.id === x.walletId)?.name.toLowerCase().includes(q) || txCategoryName(x, l).toLowerCase().includes(q)));
   const groups = new Map<number, Tx[]>(); for (const x of items) { const d = dayStart(x.occurredAt); groups.set(d, [...(groups.get(d) ?? []), x]); }
   const chip = (id: string, label: string) => `<button class="chip" data-act="filter" data-f="${id}" aria-pressed="${state.f === id}">${label}</button>`;
   return `<div class="search">${icon("search")}<input id="q" value="${esc(state.q)}" placeholder="${t("Cari transaksi, dompet…", "Search transactions, wallets…")}" autocomplete="off"></div>
@@ -120,25 +127,102 @@ export function transactions(c: Ctx, state: { q: string; f: string }): string {
   ${[...groups.entries()].sort((a, b) => b[0] - a[0]).map(([d, xs]) => `<p class="muted">${esc(dateLong(d))}</p><div class="list">${xs.map((x) => txRow(x, l)).join("")}</div>`).join("") || `<p class="muted">${t("Tidak ada transaksi.", "No transactions.")}</p>`}`;
 }
 
+/**
+ * Category picker for a transaction, transfer or recurring entry. Roots of the chosen kind (hidden ones are left out,
+ * except the one already saved). After a root is picked, its visible sub-categories show as optional chips (`withSub`).
+ * The kind select (if any) and the root select are wired by wireCategoryChooser().
+ */
+function categoryChooser(l: Ledger, kinds: EntryKind[], kind: EntryKind, catId: string | null, subId: string | null, withSub: boolean): string {
+  const saved = (id: string | null) => (id ? l.categories.find((x) => x.id === id) : undefined);
+  const savedCat = saved(catId); const savedSub = saved(subId);
+  const roots = (k: EntryKind) => {
+    const list = rootCategories(l.categories, k);
+    return savedCat && savedCat.kind === k && !savedCat.parentId && !list.includes(savedCat) ? [...list, savedCat] : list;
+  };
+  const subsOf = (rootId: string) => {
+    const list = withSub ? subCategories(l.categories, rootId) : [];
+    return withSub && savedSub && savedSub.parentId === rootId && !list.includes(savedSub) ? [...list, savedSub] : list;
+  };
+  const tree = Object.fromEntries(kinds.map((k) => [k, roots(k).map((r) => [r.id, catName(r), subsOf(r.id).map((s) => [s.id, catName(s)])])]));
+  const rootOptions = roots(kind);
+  const selectedRoot = savedCat && rootOptions.includes(savedCat) ? savedCat.id : rootOptions[0]?.id ?? "";
+  const subs = withSub ? subsOf(selectedRoot) : [];
+  const sub = withSub ? `<div class="cat-sub" ${subs.length ? "" : "hidden"}><span class="small muted">${t("Sub-kategori (opsional)", "Sub-category (optional)")}</span><div class="chips" data-subs></div><input type="hidden" name="subcategory" value="${esc(subs.some((s) => s.id === subId) ? subId : "")}"></div>` : "";
+  return `<div class="cat-chooser" data-tree="${esc(JSON.stringify(tree))}" data-kind="${kind}">${select("category", t("Kategori", "Category"), rootOptions.map((r) => [r.id, catName(r)]), selectedRoot)}${sub}</div>`;
+}
+
+/** Live wiring for categoryChooser(): kind change rebuilds the roots, root change resets the sub, a chip toggles the sub. */
+function wireCategoryChooser(form: HTMLFormElement) {
+  const box = form.querySelector<HTMLElement>(".cat-chooser"); if (!box) return;
+  const tree = JSON.parse(box.dataset.tree ?? "{}") as Record<EntryKind, [string, string, [string, string][]][]>;
+  const kindSel = form.querySelector<HTMLSelectElement>('select[name="kind"]');
+  const catSel = box.querySelector<HTMLSelectElement>('select[name="category"]');
+  const subWrap = box.querySelector<HTMLElement>(".cat-sub"); const subIn = box.querySelector<HTMLInputElement>('input[name="subcategory"]');
+  const chips = box.querySelector<HTMLElement>("[data-subs]");
+  if (!catSel) return;
+  const kind = (): EntryKind => (kindSel?.value as EntryKind | undefined) ?? (box.dataset.kind as EntryKind);
+  const drawSubs = () => {
+    if (!subWrap || !subIn || !chips) return;
+    const root = (tree[kind()] ?? []).find(([id]) => id === catSel.value);
+    const subs = root?.[2] ?? [];
+    subWrap.hidden = subs.length === 0;
+    if (!subs.some(([id]) => id === subIn.value)) subIn.value = "";
+    chips.innerHTML = subs.map(([id, name]) => `<button type="button" class="chip" data-sub="${esc(id)}" aria-pressed="${subIn.value === id}">${esc(name)}</button>`).join("");
+  };
+  kindSel?.addEventListener("change", () => {
+    const roots = tree[kind()] ?? [];
+    catSel.innerHTML = roots.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join("");
+    catSel.value = roots[0]?.[0] ?? "";
+    if (subIn) subIn.value = "";
+    drawSubs();
+  });
+  catSel.addEventListener("change", () => { if (subIn) subIn.value = ""; drawSubs(); });
+  chips?.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-sub]"); if (!b || !subIn) return;
+    subIn.value = subIn.value === b.dataset.sub ? "" : b.dataset.sub!;
+    drawSubs();
+  });
+  drawSubs();
+}
+
 export async function txDialog(c: Ctx, existing?: Tx) {
   const l = c.ledger; const wallets = live(l.wallets);
   if (!wallets.length) { toast(t("Tambah dompet dulu.", "Add a wallet first.")); return; }
-  const kind = existing?.kind ?? "expense"; const w0 = existing ? l.wallets.find((w) => w.id === existing.walletId) : wallets[0]; const cur = w0?.currency ?? "IDR";
-  const cats = live(l.categories).filter((k) => !k.hidden && k.kind !== "transfer");
+  if (existing?.kind === "transfer") { await transferEditDialog(c, existing); return; }
+  const kind = existing?.kind === "income" ? "income" : "expense"; const w0 = existing ? l.wallets.find((w) => w.id === existing.walletId) : wallets[0]; const cur = w0?.currency ?? "IDR";
   const body = `${select("kind", t("Jenis", "Type"), [["expense", t("Pengeluaran", "Expense")], ["income", t("Pemasukan", "Income")]], kind)}
     ${field("amount", t("Nominal", "Amount"), existing ? amountText(existing.amountMinor, cur) : "", { placeholder: cur === "IDR" ? "25k" : "", hint: cur === "IDR" ? t("Boleh “45k”, “12rb+20rb”.", "You can type “45k”, “12k+20k”.") : "", required: true, amount: cur })}
-    ${select("category", t("Kategori", "Category"), cats.map((k) => [k.id, `${catName(k)} (${k.kind === "income" ? t("masuk", "in") : t("keluar", "out")})`]), existing?.categoryId ?? cats[0]?.id ?? "")}
+    ${categoryChooser(l, ["expense", "income"], kind, existing?.categoryId ?? null, existing?.subCategoryId ?? null, true)}
     ${select("wallet", t("Dompet", "Wallet"), wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]), existing?.walletId ?? wallets[0]!.id)}
     ${field("date", t("Tanggal", "Date"), new Date(existing?.occurredAt ?? Date.now()).toISOString().slice(0, 10), { type: "date" })}
     ${field("note", t("Catatan", "Note"), existing?.note ?? "")}
     ${existing ? `<label class="row" style="background:none;padding:0"><input type="checkbox" name="del" value="1"> <span class="error-text">${t("Hapus transaksi ini", "Delete this transaction")}</span></label>` : ""}`;
-  const f = await dialog(existing ? t("Ubah transaksi", "Edit transaction") : t("Tambah transaksi", "Add transaction"), body);
+  const f = await dialog(existing ? t("Ubah transaksi", "Edit transaction") : t("Tambah transaksi", "Add transaction"), body, t("Simpan", "Save"), false, wireCategoryChooser);
   if (!f) return;
   if (existing && f.get("del") === "1") { await deleteTx(existing); return; }
   const w = wallets.find((x) => x.id === f.get("wallet")); const v = w ? evaluateAmount(String(f.get("amount") ?? ""), w.currency) : null;
   if (!w || v === null || v <= 0) { toast(t("Nominal tidak valid.", "Invalid amount.")); return; }
-  session.put(ENTITY.tx, { ...(existing ?? { id: newId(), toWalletId: null, toAmountMinor: null, rate: null, recurringId: null, deletedAt: null, updatedAt: 0 }), walletId: w.id, categoryId: String(f.get("category")) || null, kind: String(f.get("kind")) as EntryKind, amountMinor: toMinor(v, w.currency), note: String(f.get("note") ?? "").trim(), occurredAt: Date.parse(String(f.get("date")) + "T00:00:00Z") || Date.now() });
+  session.put(ENTITY.tx, { ...(existing ?? { id: newId(), toWalletId: null, toAmountMinor: null, rate: null, recurringId: null, deletedAt: null, updatedAt: 0 }), walletId: w.id, categoryId: String(f.get("category")) || null, subCategoryId: String(f.get("subcategory") ?? "") || null, kind: String(f.get("kind")) as EntryKind, amountMinor: toMinor(v, w.currency), note: String(f.get("note") ?? "").trim(), occurredAt: Date.parse(String(f.get("date")) + "T00:00:00Z") || Date.now() });
   toast(t("Transaksi disimpan.", "Transaction saved."));
+}
+
+/**
+ * Editing a transfer from the transaction list. Its wallets, amounts, rate and fee are not offered here (they stay as saved);
+ * the category, sub-category, note and date can change. The category chooser offers transfer categories, so the saved one is kept.
+ */
+async function transferEditDialog(c: Ctx, existing: Tx) {
+  const body = `${field("note", t("Catatan", "Note"), existing.note)}
+    ${categoryChooser(c.ledger, ["transfer"], "transfer", existing.categoryId, existing.subCategoryId ?? null, true)}
+    ${field("date", t("Tanggal", "Date"), new Date(existing.occurredAt).toISOString().slice(0, 10), { type: "date" })}
+    <label class="row" style="background:none;padding:0"><input type="checkbox" name="del" value="1"> <span class="error-text">${t("Hapus transaksi ini", "Delete this transaction")}</span></label>`;
+  const f = await dialog(t("Ubah transfer", "Edit transfer"), body, t("Simpan", "Save"), false, wireCategoryChooser);
+  if (!f) return;
+  if (f.get("del") === "1") { await deleteTx(existing); return; }
+  session.put(ENTITY.tx, editTransfer(existing, {
+    categoryId: String(f.get("category") ?? "") || null, subCategoryId: String(f.get("subcategory") ?? "") || null,
+    note: String(f.get("note") ?? "").trim(), occurredAt: Date.parse(String(f.get("date")) + "T00:00:00Z") || existing.occurredAt,
+  }));
+  toast(t("Transfer disimpan.", "Transfer saved."));
 }
 
 export async function deleteTx(tx: Tx) {
@@ -149,12 +233,11 @@ export async function transferDialog(c: Ctx) {
   const wallets = live(c.ledger.wallets);
   if (wallets.length < 2) { toast(t("Butuh minimal dua dompet.", "You need at least two wallets.")); return; }
   const opts: [string, string][] = wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]);
-  const cats = live(c.ledger.categories).filter((k) => !k.hidden && k.kind === "transfer");
   const f = await dialog(t("Transfer antar dompet", "Transfer between wallets"), `${select("from", t("Dari", "From"), opts, wallets[0]!.id)}${select("to", t("Ke", "To"), opts, wallets[1]!.id)}${field("amount", t("Nominal dikirim", "Amount sent"), "", { required: true, amount: wallets[0]!.currency })}
     ${field("rate", t("Kurs (opsional)", "Rate (optional)"), "", { hint: t("Untuk beda mata uang. Kosong = kurs API.", "For different currencies. Empty = API rate.") })}
     ${field("received", t("Nominal diterima sebelum fee (opsional)", "Amount received before fee (optional)"), "", { hint: t("Beda mata uang: isi ini bila kamu tahu nominal sebelum dan sesudah tanpa tahu kurs; kursnya dihitung otomatis.", "Different currencies: fill this when you know both amounts but not the rate; the rate is derived.") })}
     ${field("fee", t("Fee (opsional)", "Fee (optional)"), "", { hint: t("Dalam mata uang dompet tujuan, dipotong dari yang diterima. Kosongkan bila gratis.", "In the destination wallet's currency, taken from what it receives. Leave empty if free.") })}
-    ${cats.length ? select("category", t("Kategori", "Category"), cats.map((k) => [k.id, catName(k)]), cats.find((k) => k.key === "transfer")?.id ?? cats[0]!.id) : ""}`, t("Transfer", "Transfer"));
+    ${categoryChooser(c.ledger, ["transfer"], "transfer", null, null, true)}`, t("Transfer", "Transfer"), false, wireCategoryChooser);
   if (!f) return;
   const from = wallets.find((w) => w.id === f.get("from")), to = wallets.find((w) => w.id === f.get("to"));
   const v = from ? evaluateAmount(String(f.get("amount") ?? ""), from.currency) : null; const manual = evaluate(String(f.get("rate") ?? "").replace(/,/g, "."));
@@ -162,7 +245,8 @@ export async function transferDialog(c: Ctx) {
   const received = from.currency !== to.currency ? evaluateAmount(String(f.get("received") ?? ""), to.currency) : null;
   const fee = evaluateAmount(String(f.get("fee") ?? ""), to.currency);
   const tx = buildTransfer(from, to, toMinor(v, from.currency), c.rates, received ? null : manual, Date.now(), {
-    receivedMinor: received ? toMinor(received, to.currency) : null, feeMinor: fee ? toMinor(fee, to.currency) : 0, categoryId: String(f.get("category") ?? "") || null,
+    receivedMinor: received ? toMinor(received, to.currency) : null, feeMinor: fee ? toMinor(fee, to.currency) : 0,
+    categoryId: String(f.get("category") ?? "") || null, subCategoryId: String(f.get("subcategory") ?? "") || null,
   });
   if (!tx) { toast(t("Transfer gagal: periksa dompet, kurs, dan fee.", "Transfer failed: check wallets, rate and fee.")); return; }
   session.put(ENTITY.tx, tx); toast(t("Transfer disimpan.", "Transfer saved."));
@@ -223,19 +307,18 @@ export async function recurringDialog(c: Ctx, existing?: Recurring) {
   const wallets = live(c.ledger.wallets);
   if (!wallets.length) { toast(t("Tambah dompet dulu.", "Add a wallet first.")); return; }
   const w0 = wallets.find((w) => w.id === existing?.walletId) ?? wallets[0]!;
-  const cats = live(c.ledger.categories).filter((k) => !k.hidden && k.kind !== "transfer");
   const today = new Date();
   const body = `${field("name", t("Nama", "Name"), existing?.name ?? "", { required: true, placeholder: t("Gaji, Listrik, Netflix", "Salary, Electricity, Netflix") })}
     ${select("kind", t("Jenis", "Type"), [["expense", t("Pengeluaran", "Expense")], ["income", t("Pemasukan", "Income")]], existing?.kind ?? "expense")}
     ${select("wallet", t("Dompet", "Wallet"), wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]), w0.id)}
     ${field("amount", t("Nominal (dalam mata uang dompet)", "Amount (in the wallet's currency)"), existing ? amountText(existing.amountMinor, w0.currency) : "", { required: true, amount: w0.currency })}
-    ${select("category", t("Kategori", "Category"), cats.map((k) => [k.id, `${catName(k)} (${k.kind === "income" ? t("masuk", "in") : t("keluar", "out")})`]), existing?.categoryId ?? cats[0]?.id ?? "")}
+    ${categoryChooser(c.ledger, ["expense", "income"], existing?.kind === "income" ? "income" : "expense", existing?.categoryId ?? null, null, false)}
     ${select("frequency", t("Diulang", "Repeats"), Object.keys(FREQ).map((k) => [k, t(...FREQ[k]!)]), existing?.frequency ?? "monthly")}
     ${select("weekday", t("Hari (mingguan)", "Weekday (weekly)"), WEEKDAYS.map(([v, l]) => [v, tt(l)]), String(existing?.weekday ?? ((today.getUTCDay() + 6) % 7) + 1))}
     ${select("month", t("Bulan (tahunan)", "Month (yearly)"), MONTHS.map((m, i) => [String(i + 1), tt(m)]), String(existing?.month ?? today.getUTCMonth() + 1))}
     ${field("day", t("Tanggal 1–28 (bulanan/tahunan)", "Day 1–28 (monthly/yearly)"), String(Math.min(28, existing?.dayOfMonth ?? today.getUTCDate())), { type: "number" })}
     <label class="row" style="background:none;padding:0"><input type="checkbox" name="reminder" value="1" ${existing?.reminder ?? true ? "checked" : ""}> <span>${t("Ingatkan H-1 (notifikasi di HP)", "Remind the day before (phone notification)")}</span></label>`;
-  const f = await dialog(existing ? t("Ubah transaksi berulang", "Edit recurring") : t("Tambah transaksi berulang", "Add recurring"), body);
+  const f = await dialog(existing ? t("Ubah transaksi berulang", "Edit recurring") : t("Tambah transaksi berulang", "Add recurring"), body, t("Simpan", "Save"), false, wireCategoryChooser);
   if (!f) return;
   const w = wallets.find((x) => x.id === f.get("wallet")) ?? w0;
   const v = evaluateAmount(String(f.get("amount") ?? ""), w.currency);
@@ -276,7 +359,8 @@ export function reports(c: Ctx): string {
 }
 
 export async function budgetsDialog(c: Ctx) {
-  const cats = live(c.ledger.categories).filter((k) => k.kind === "expense" && !k.hidden && k.key !== "bills");
+  // Budgets are per root category; sub-categories roll up into their root.
+  const cats = rootCategories(c.ledger.categories, "expense");
   const f = await dialog(t("Anggaran bulanan", "Monthly budgets"), cats.map((k) => field(`b_${k.id}`, `${catName(k)} (${c.currency})`, amountText(live(c.ledger.budgets).find((b) => b.categoryId === k.id)?.monthlyMinor ?? 0, c.currency), { hint: "", amount: c.currency })).join(""));
   if (!f) return;
   for (const k of cats) {
@@ -317,7 +401,9 @@ export async function importFile(c: Ctx, file: File) {
     if (!rk) return;
     try { data = JSON.parse(new TextDecoder().decode(C.unwrapWithRecoveryKey(rk, bytes.slice(magic.length)))) as ArchiveData; } catch { toast(t("Recovery key salah.", "Wrong recovery key.")); return; }
   } else {
-    data = csvToArchive(new TextDecoder().decode(bytes), c.ledger);
+    // Rows are matched to local wallets and categories by name (roots: kind + name; subs: parent + name), then identical ones are dropped.
+    const parsed = csvToArchive(new TextDecoder().decode(bytes), c.ledger);
+    data = parsed && reconcileCsv(parsed, c.ledger);
   }
   if (!data) { toast(t("File tidak dikenali.", "Unrecognised file.")); return; }
   let added = 0;
@@ -327,22 +413,57 @@ export async function importFile(c: Ctx, file: File) {
   toast(t(`Impor selesai: ${added} data baru.`, `Import finished: ${added} new records.`));
 }
 
-function csvToArchive(csv: string, l: Ledger): ArchiveData | null {
-  const rows = csv.split(/\r?\n/).filter(Boolean);
-  if (rows[0]?.trim() !== "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note") return null;
-  const split = (line: string) => { const out: string[] = []; let cur = "", q = false; for (let i = 0; i < line.length; i++) { const ch = line[i]!; if (q && ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = !q; else if (ch === "," && !q) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out; };
-  const wallets = new Map<string, Wallet>(l.wallets.map((w) => [w.name, w])); const cats = new Map<string, Category>(l.categories.map((k) => [k.name, k])); const txs: Tx[] = [];
-  const now = Date.now(); const out: ArchiveData = { version: 1, createdAt: now, device: "CSV", wallets: [], categories: [], transactions: [], recurring: [], rates: [], profile: null, sharedWallets: [] };
-  const hash = (s: string) => { let h = 5381; for (const ch of s) h = ((h << 5) + h + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
-  rows.slice(1).forEach((line, i) => {
-    const f = split(line); if (f.length < 9) return;
-    const cur = f[5] || "IDR"; const day = Date.parse(f[0]! + "T00:00:00Z"); const amount = parseFloat(f[4]!); if (!isFinite(day) || !isFinite(amount) || !["expense", "income", "transfer"].includes(f[2]!)) return;
-    const wallet = (name: string) => { let w = wallets.get(name); if (!w) { w = { id: "w" + hash(name + cur), name, kind: "rekening", currency: cur, openingMinor: 0, position: wallets.size, updatedAt: now, deletedAt: null }; wallets.set(name, w); out.wallets.push(w); } return w; };
-    const category = (name: string) => { let k = cats.get(name); if (!k) { k = { id: "c" + hash(name), key: null, name, kind: f[2] as EntryKind, color: "#717970", hidden: false, position: 100 + cats.size, updatedAt: now, deletedAt: null }; cats.set(name, k); out.categories.push(k); } return k; };
-    const src = wallet(f[1]!); const dst = f[6] ? wallet(f[6]) : null;
-    txs.push({ id: "t" + hash(line + i), walletId: src.id, toWalletId: dst?.id ?? null, categoryId: f[3] ? category(f[3]).id : null, kind: f[2] as EntryKind, amountMinor: toMinor(amount, cur), toAmountMinor: f[7] ? toMinor(parseFloat(f[7]), dst?.currency ?? cur) : null, rate: null, note: f[8] ?? "", occurredAt: day, recurringId: null, updatedAt: now, deletedAt: null });
-  });
-  out.transactions = txs; return out;
+// --- Categories (settings) and default categories ---------------------------------------------
+/** Saves the missing default categories and hides the 0.0.5 legacy ones (same as the phone's ensureDefaults). */
+export function ensureDefaultCategories() {
+  session.putMany(ENTITY.category, categoryWrites(session.ledger().categories, Date.now()));
+}
+
+const CAT_KIND: Record<EntryKind, [string, string]> = { expense: ["Pengeluaran", "Expense"], income: ["Pemasukan", "Income"], transfer: ["Transfer", "Transfer"] };
+
+/** Settings: root categories per kind with their sub-categories; hide/show any of them; add a sub-category under a root. */
+export function categoriesSection(c: Ctx): string {
+  const all = live(c.ledger.categories);
+  const hideBtn = (k: Category) => `<button class="btn text sm" data-act="cat-hide" data-id="${k.id}">${k.hidden ? t("Tampilkan", "Show") : t("Sembunyikan", "Hide")}</button>`;
+  const block = (kind: EntryKind) => {
+    const roots = all.filter((k) => !k.parentId && k.kind === kind).sort((a, b) => a.position - b.position);
+    const rows = roots.map((r) => {
+      const subs = all.filter((k) => k.parentId === r.id).sort((a, b) => a.position - b.position);
+      return `<div class="row"><span class="texts"><b><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${esc(r.color)};margin-right:8px"></i>${esc(catName(r))}</b>${r.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span><button class="btn text sm" data-act="cat-edit" data-id="${r.id}">${t("Ubah", "Edit")}</button><button class="btn text sm" data-act="cat-add-sub" data-id="${r.id}">${icon("add")}${t("Sub-kategori", "Sub-category")}</button>${hideBtn(r)}</div>`
+        + subs.map((s) => `<div class="row" style="padding-left:32px"><span class="texts"><span>${esc(catName(s))}</span>${s.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span>${hideBtn(s)}</div>`).join("");
+    }).join("");
+    return `<div class="section-title" style="font-size:14px">${t(...CAT_KIND[kind])}</div>${rows || `<p class="muted small">${t("Belum ada.", "None yet.")}</p>`}`;
+  };
+  return `<div class="card"><div class="section-title">${t("Kategori", "Categories")}</div><p class="muted small">${t("Sub-kategori mewarisi warna dan ikon kategori induk. Kategori bawaan yang lama disembunyikan, tidak dihapus.", "Sub-categories inherit the parent's colour and icon. Older default categories are hidden, not deleted.")}</p>${(["expense", "income", "transfer"] as EntryKind[]).map(block).join("")}</div>`;
+}
+
+/** Colour and icon of a root category (sub-categories have neither: they take the root's colour). */
+export async function categoryDialog(c: Ctx, root: Category) {
+  const body = `<p class="muted small">${esc(catName(root))}</p>${categoryPickers(categoryIconName(root), root.color)}
+    <p class="muted small">${t("Sub-kategori di bawah kategori ini ikut warnanya.", "Sub-categories under it take this colour.")}</p>`;
+  const f = await dialog(t("Ubah kategori", "Edit category"), body);
+  if (!f) return;
+  const color = String(f.get("color") ?? "") || root.color;
+  const picked = String(f.get("icon") ?? "");
+  const iconName = (CATEGORY_ICONS as readonly string[]).includes(picked) ? picked as CategoryIcon : null;
+  session.putMany(ENTITY.category, rootEdit(root, c.ledger.categories, color, iconName, Date.now()));
+  toast(t("Kategori disimpan.", "Category saved."));
+}
+
+function categoryPickers(icon0: CategoryIcon, color0: string): string {
+  const icons = CATEGORY_ICONS.map((k) => `<label class="pick"><input type="radio" name="icon" value="${k}" ${k === icon0 ? "checked" : ""}><span>${categoryIcon(k)}</span></label>`).join("");
+  const colors = CATEGORY_COLORS.map((x) => `<label class="swatch" title="${x}"><input type="radio" name="color" value="${x}" ${x === color0 ? "checked" : ""}><span style="background:${x}"></span></label>`).join("");
+  return `<div class="field"><label>${t("Ikon", "Icon")}</label><div class="picks">${icons}</div></div><div class="field"><label>${t("Warna", "Colour")}</label><div class="picks">${colors}</div></div>`;
+}
+
+export async function subCategoryDialog(c: Ctx, parent: Category) {
+  const f = await dialog(t("Tambah sub-kategori", "Add sub-category"), `<p class="muted small">${esc(t(`Di bawah ${catName(parent)}. Nama saja; warna dan ikon mengikuti kategori induk.`, `Under ${catName(parent)}. Name only; colour and icon follow the parent.`))}</p>${field("name", t("Nama", "Name"), "", { required: true })}`);
+  if (!f) return;
+  const name = String(f.get("name") ?? "").trim();
+  if (!name) { toast(t("Isi nama sub-kategori.", "Enter a sub-category name.")); return; }
+  const position = Math.max(-1, ...c.ledger.categories.map((x) => x.position)) + 1;
+  session.put(ENTITY.category, { id: newId(), key: null, name, kind: parent.kind, color: parent.color, hidden: false, position, parentId: parent.id, deletedAt: null, updatedAt: 0 });
+  toast(t("Sub-kategori disimpan.", "Sub-category saved."));
 }
 
 void pairKey; void fetchRates;

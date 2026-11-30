@@ -72,7 +72,7 @@ fun LoadingScreen(vm: AppViewModel) {
         Spacer(Modifier.height(12.dp))
         Hint(tr("Memuat dompetmu…", "Loading your wallet…"))
         Spacer(Modifier.height(48.dp))
-        Hint("v${com.arthatis.wallet.BuildConfig.VERSION_NAME} · AGPL-3.0")
+        Hint("v${com.arthatis.wallet.BuildConfig.VERSION_NAME}")
     }
 }
 

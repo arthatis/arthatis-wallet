@@ -11,6 +11,7 @@ import com.arthatis.wallet.core.Syncable
 import com.arthatis.wallet.core.Tx
 import com.arthatis.wallet.core.Wallet
 import com.arthatis.wallet.core.defaultCategories
+import com.arthatis.wallet.core.legacyCategoryKeys
 import com.arthatis.wallet.core.ledgerJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -31,6 +32,10 @@ data class Ledger(
     val liveCategories get() = categories.filter { it.deletedAt == null }.sortedBy { it.position }
     fun wallet(id: String?) = wallets.firstOrNull { it.id == id }
     fun category(id: String?) = categories.firstOrNull { it.id == id }
+    /** Visible top-level categories of one kind, in order. */
+    fun rootCategories(kind: EntryKind) = liveCategories.filter { it.parentId == null && it.kind == kind && !it.hidden }
+    /** Visible sub-categories of a parent. */
+    fun subCategories(parentId: String?) = if (parentId == null) emptyList() else liveCategories.filter { it.parentId == parentId && !it.hidden }
 }
 
 fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(20)
@@ -82,10 +87,13 @@ class Repository(private val dao: WalletDao, private val clock: () -> Long = Sys
 
     /** Default categories cannot be deleted, only hidden; ids are stable so devices never duplicate them. */
     suspend fun ensureDefaults() {
-        val have = snapshot().categories.mapNotNull { it.key }.toSet()
+        val current = snapshot().categories
+        val have = current.mapNotNull { it.key }.toSet()
         defaultCategories.forEachIndexed { index, d ->
-            if (d.key !in have) saveCategory(Category("cat_${d.key}", d.key, d.name, d.kind, d.color, false, index, 0))
+            if (d.key !in have) saveCategory(Category("cat_${d.key}", d.key, d.name, d.kind, d.color, false, index, 0, parentId = d.parent?.let { "cat_$it" }))
         }
+        // 0.0.5 defaults are replaced by the new list: hide them so transactions that use them keep their category.
+        current.filter { it.key in legacyCategoryKeys && !it.hidden && it.deletedAt == null }.forEach { saveCategory(it.copy(hidden = true, updatedAt = now())) }
     }
 
     suspend fun nextWalletPosition(): Int = (snapshot().wallets.maxOfOrNull { it.position } ?: -1) + 1

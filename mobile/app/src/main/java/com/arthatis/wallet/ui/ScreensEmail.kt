@@ -148,21 +148,19 @@ private fun EmailDraftCard(vm: AppViewModel, d: EmailDraft) {
     val ledger by vm.ledger.collectAsState()
     var walletId by remember(d.id) { mutableStateOf(d.walletId ?: ledger.liveWallets.firstOrNull { it.currency == d.currency }?.id) }
     var categoryId by remember(d.id) { mutableStateOf(d.categoryId) }
+    var subCategoryId by remember(d.id) { mutableStateOf<String?>(null) }
     val wallet = walletId?.let { ledger.wallet(it) }
-    val cats = ledger.liveCategories.filter { !it.hidden && it.kind == d.kind }
-    AppCard(padding = 16.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(formatMinor(d.amountMinor, d.currency, txSign(d.kind)), style = MaterialTheme.typography.headlineSmall, color = if (d.kind == EntryKind.income) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+    AppCard(padding = 12.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(formatMinor(d.amountMinor, d.currency, txSign(d.kind)), style = MaterialTheme.typography.titleLarge, color = if (d.kind == EntryKind.income) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             Text(d.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Hint("${d.from.substringBefore('<').trim().ifBlank { d.from }} · ${shortDate(dayOf(d.receivedAt))} · ${d.subject}")
             if (wallet != null && wallet.currency != d.currency) Text(tr("Mata uang dompet (${wallet.currency}) berbeda dengan email (${d.currency}). Pilih dompet ${d.currency}.", "The wallet's currency (${wallet.currency}) differs from the email (${d.currency}). Pick a ${d.currency} wallet."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            WalletPicker(wallet, ledger, { walletId = it.id })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                cats.forEach { c -> AppChip(categoryName(c), categoryId == c.id, { categoryId = c.id }, leading = categoryIcon(c.key)) }
-            }
+            WalletPicker(wallet, ledger, { walletId = it.id }, compact = true)
+            CategoryPicker(ledger, d.kind, categoryId, subCategoryId, { categoryId = it }, { subCategoryId = it })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(tr("Buang", "Discard"), { vm.discardEmailDraft(d) }, Modifier.weight(1f), style = BtnStyle.Outlined, size = BtnSize.S)
-                AppButton(tr("Simpan", "Save"), { vm.confirmEmailDraft(d, walletId!!, categoryId) }, Modifier.weight(1f), size = BtnSize.S,
+                AppButton(tr("Simpan", "Save"), { vm.confirmEmailDraft(d, walletId!!, categoryId, subCategoryId) }, Modifier.weight(1f), size = BtnSize.S,
                     enabled = wallet != null && wallet.currency == d.currency && categoryId != null)
             }
         }

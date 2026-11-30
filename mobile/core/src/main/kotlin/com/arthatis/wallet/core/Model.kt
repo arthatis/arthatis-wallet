@@ -63,6 +63,10 @@ data class Category(
     val position: Int = 0,
     override val updatedAt: Long,
     override val deletedAt: Long? = null,
+    /** Set for sub-categories: the parent category. Sub-categories inherit the parent's color and have no icon. */
+    val parentId: String? = null,
+    /** Optional icon name chosen on the web (e.g. "restaurant"); the phone keeps it so a sync never drops it. */
+    val icon: String? = null,
 ) : Syncable
 
 @Serializable
@@ -85,6 +89,8 @@ data class Tx(
     override val deletedAt: Long? = null,
     /** Transfers only: fee taken from what the recipient gets, in the destination currency. [toAmountMinor] is already net of it. */
     val feeMinor: Long? = null,
+    /** Optional sub-category; [categoryId] is always the parent category. */
+    val subCategoryId: String? = null,
 ) : Syncable
 
 @Serializable
@@ -145,19 +151,51 @@ object Entity {
     const val BUDGET = "budget"
 }
 
-data class DefaultCategory(val key: String, val name: String, val kind: EntryKind, val color: String)
+/** A default category ([parent] null) or sub-category ([parent] = parent's key). Keys are stable across installs. */
+data class DefaultCategory(val key: String, val name: String, val kind: EntryKind, val color: String, val parent: String? = null)
 
-/** Categories seen in the design (Makanan, Belanja, Tagihan, Transport, Hiburan, BBM, Gaji…). */
-val defaultCategories = listOf(
-    DefaultCategory("food", "Makanan", EntryKind.expense, "#1B6D35"),
-    DefaultCategory("shopping", "Belanja", EntryKind.expense, "#6750A4"),
-    DefaultCategory("bills", "Tagihan", EntryKind.expense, "#8B5000"),
-    DefaultCategory("transport", "Transport", EntryKind.expense, "#3A646F"),
-    DefaultCategory("fuel", "BBM", EntryKind.expense, "#00696E"),
-    DefaultCategory("fun", "Hiburan", EntryKind.expense, "#B3261E"),
-    DefaultCategory("home", "Rumah", EntryKind.expense, "#506352"),
-    DefaultCategory("health", "Kesehatan", EntryKind.expense, "#6750A4"),
-    DefaultCategory("salary", "Gaji", EntryKind.income, "#1B6D35"),
-    DefaultCategory("other_income", "Pemasukan", EntryKind.income, "#3A646F"),
-    DefaultCategory("transfer", "Transfer", EntryKind.transfer, "#717970"),
-)
+/** Keys of the 0.0.5 defaults. They are replaced by [defaultCategories] and hidden (not deleted), so old transactions keep their category. */
+val legacyCategoryKeys = setOf("food", "shopping", "bills", "transport", "fuel", "fun", "home", "health", "salary", "other_income", "transfer")
+
+private val categoryPalette = listOf("#1B6D35", "#6750A4", "#8B5000", "#3A646F", "#00696E", "#B3261E", "#506352", "#717970")
+
+private fun slugOf(name: String) = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
+/** Default categories and sub-categories (user list, 30 Nov 2026). Sub-categories are optional when recording. */
+val defaultCategories: List<DefaultCategory> = buildList {
+    val tree = listOf(
+        Triple(EntryKind.expense, "Acara Sosial", listOf("Amal & Donasi", "Hadiah", "Pemakaman", "Pernikahan")),
+        Triple(EntryKind.expense, "Belanja", listOf("Belanja Bulanan", "Fashion", "Gadget & Elektronik")),
+        Triple(EntryKind.expense, "Cicilan", listOf("Kendaraan", "Pinjaman", "Rumah")),
+        Triple(EntryKind.expense, "Hiburan", listOf("Film/Musik", "Games", "Hobi", "Konser", "Layanan Streaming", "Liburan", "Nongkrong")),
+        Triple(EntryKind.expense, "Keluarga", listOf("Asisten Rumah Tangga", "Kebutuhan Anak", "Kebutuhan Orang Tua", "Laundry", "Peliharaan", "Renovasi")),
+        Triple(EntryKind.expense, "Kesehatan", listOf("Biaya Dokter", "Gym/Fitness", "Obat", "Olahraga", "Perawatan Diri")),
+        Triple(EntryKind.expense, "Makanan & Minuman", listOf("Kafe", "Pesanan Makanan", "Restoran")),
+        Triple(EntryKind.expense, "Pembayaran Pinjaman", emptyList()),
+        Triple(EntryKind.expense, "Pendidikan", listOf("Buku", "Uang Sekolah/Kuliah")),
+        Triple(EntryKind.expense, "Tagihan", listOf("Air", "Asuransi", "Biaya Pemeliharaan", "Gas", "Internet", "Kartu Kredit", "Langganan", "Listrik", "Pulsa & Data", "Sewa", "TV Kabel", "Telepon Rumah")),
+        Triple(EntryKind.expense, "Transportasi", listOf("Bensin", "Biaya Parkir", "Servis Kendaraan", "Taksi/Ojol", "Tiket Perjalanan", "Transportasi Publik")),
+        Triple(EntryKind.expense, "Lainnya", listOf("Biaya", "Pajak", "Pelunasan", "Uang Keluar")),
+        Triple(EntryKind.income, "Acara Sosial", listOf("Hadiah", "Pemakaman", "Pernikahan")),
+        Triple(EntryKind.income, "Hiburan", listOf("Hobi")),
+        Triple(EntryKind.income, "Keluarga", listOf("Kebutuhan Orang Tua")),
+        Triple(EntryKind.income, "Pendidikan", listOf("Uang Sekolah/Kuliah")),
+        Triple(EntryKind.income, "Tabungan", listOf("Investasi")),
+        Triple(EntryKind.income, "Tagihan", listOf("Asuransi")),
+        Triple(EntryKind.income, "Titipan Pembayaran Pinjaman", emptyList()),
+        Triple(EntryKind.income, "Lainnya", listOf("Pelunasan")),
+        Triple(EntryKind.transfer, "Cicilan", listOf("Kendaraan", "Pinjaman", "Rumah")),
+        Triple(EntryKind.transfer, "Pembayaran Pinjaman", emptyList()),
+        Triple(EntryKind.transfer, "Tabungan", listOf("Dana Darurat", "Investasi", "Liburan", "Pendidikan", "Pensiun", "Rumah/Apartemen")),
+        Triple(EntryKind.transfer, "Tagihan", listOf("Kartu Kredit")),
+        Triple(EntryKind.transfer, "Titipan Pembayaran Pinjaman", emptyList()),
+        Triple(EntryKind.transfer, "Lainnya", listOf("Pelunasan", "Tarik Tunai", "Top Up")),
+    )
+    val prefix = mapOf(EntryKind.expense to "exp", EntryKind.income to "inc", EntryKind.transfer to "trf")
+    tree.forEachIndexed { index, (kind, name, subs) ->
+        val key = "${prefix[kind]}:${slugOf(name)}"
+        val color = categoryPalette[index % categoryPalette.size]
+        add(DefaultCategory(key, name, kind, color))
+        subs.forEach { add(DefaultCategory("$key/${slugOf(it)}", it, kind, color, parent = key)) }
+    }
+}
