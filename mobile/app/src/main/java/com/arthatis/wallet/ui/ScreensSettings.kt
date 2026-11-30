@@ -142,7 +142,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Column {
                         Text(tr("Tentang & open source", "About & open source"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                         Text("Arthatis Wallet v${com.arthatis.wallet.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Hint(tr("Open source (AGPL-3.0) · Dibuat di Jakarta", "Open source (AGPL-3.0) · Made in Jakarta"))
+                        Hint(tr("Open source · Dibuat di Jakarta", "Open source · Made in Jakarta"))
                     }
                 }
             }
@@ -236,17 +236,30 @@ fun RecurringScreen(vm: AppViewModel) {
 fun CategoriesScreen(vm: AppViewModel) {
     val ledger by vm.ledger.collectAsState()
     var adding by remember { mutableStateOf(false) }
+    var addingSub by remember { mutableStateOf<Category?>(null) }
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(EntryKind.expense) }
+    @Composable fun kindLabel(k: EntryKind) = when (k) { EntryKind.income -> tr("Pemasukan", "Income"); EntryKind.expense -> tr("Pengeluaran", "Expense"); EntryKind.transfer -> tr("Transfer", "Transfer") }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Kategori", "Categories"), onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Category, { adding = true }, description = tr("Tambah", "Add")) })
         Page {
-            Body(tr("Kategori bawaan tidak bisa dihapus, hanya disembunyikan.", "Default categories can't be deleted, only hidden."))
-            ledger.liveCategories.forEach { c ->
-                ListItem(categoryName(c), supporting = when (c.kind) { EntryKind.income -> tr("Pemasukan", "Income"); EntryKind.expense -> tr("Pengeluaran", "Expense"); EntryKind.transfer -> tr("Transfer", "Transfer") }, leading = categoryIcon(c.key), trailing = {
-                    if (c.key != null) AppSwitch(!c.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(hidden = !it)) } })
-                    else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+            Body(tr("Kategori bawaan tidak bisa dihapus, hanya disembunyikan. Sub-kategori opsional dan mewarisi warna kategorinya.", "Default categories can't be deleted, only hidden. Sub-categories are optional and inherit their category's color."))
+            // Top-level categories first, each followed by its sub-categories.
+            // Legacy 0.0.5 defaults stay hidden and are not listed; they only keep old transactions readable.
+            ledger.liveCategories.filter { it.parentId == null && !(it.hidden && it.key in com.arthatis.wallet.core.legacyCategoryKeys) }.forEach { c ->
+                ListItem(categoryName(c), supporting = kindLabel(c.kind), leading = categoryIcon(c.key), trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AppButton(tr("Sub", "Sub"), { addingSub = c }, style = BtnStyle.Text, size = BtnSize.XS)
+                        if (c.key != null) AppSwitch(!c.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(hidden = !it)) } })
+                        else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                    }
                 })
+                ledger.liveCategories.filter { it.parentId == c.id }.forEach { sub ->
+                    ListItem(categoryName(sub), supporting = tr("Sub-kategori", "Sub-category"), leading = null, trailing = {
+                        if (sub.key != null) AppSwitch(!sub.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(hidden = !it)) } })
+                        else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                    })
+                }
             }
         }
     }
@@ -261,6 +274,14 @@ fun CategoriesScreen(vm: AppViewModel) {
         confirmButton = { androidx.compose.material3.TextButton({ if (name.isNotBlank()) { vm.viewModelScope_launch { vm.repo.saveCategory(Category(newId(), null, name.trim(), kind, "#717970", false, 100 + ledger.categories.size, 0)) }; name = ""; adding = false } }) { Text(tr("Simpan", "Save")) } },
         dismissButton = { androidx.compose.material3.TextButton({ adding = false }) { Text(tr("Batal", "Cancel")) } },
     )
+    addingSub?.let { parent ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { addingSub = null }, title = { Text(tr("Sub-kategori untuk ${categoryName(parent)}", "Sub-category for ${categoryName(parent)}")) },
+            text = { AppTextField(name, { name = it }, tr("Nama sub-kategori", "Sub-category name")) },
+            confirmButton = { androidx.compose.material3.TextButton({ if (name.isNotBlank()) { vm.viewModelScope_launch { vm.repo.saveCategory(Category(newId(), null, name.trim(), parent.kind, parent.color, false, 100 + ledger.categories.size, 0, parentId = parent.id)) }; name = ""; addingSub = null } }) { Text(tr("Simpan", "Save")) } },
+            dismissButton = { androidx.compose.material3.TextButton({ addingSub = null }) { Text(tr("Batal", "Cancel")) } },
+        )
+    }
 }
 
 @Composable
@@ -282,7 +303,7 @@ fun AiSettingsScreen(vm: AppViewModel) {
                 when (nano) {
                     com.arthatis.wallet.ai.ChatEngine.NanoStatus.Ready -> Text(tr("Tersedia di HP ini ✓", "Available on this phone ✓"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                     com.arthatis.wallet.ai.ChatEngine.NanoStatus.NotInstalled -> Text(tr("Model Gemini Nano belum bisa dipakai aplikasi ini (belum diunduh sistem, atau AICore belum siap). Diperiksa dengan uji coba nyata. Sampai siap, aplikasi memakai pilihan berikutnya.", "The Gemini Nano model is not usable by this app yet (not downloaded by the system, or AICore not ready). Checked with a real test run. Until then the app uses the next option."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    com.arthatis.wallet.ai.ChatEngine.NanoStatus.Unsupported -> Text(tr("Tidak tersedia di HP ini. Aplikasi memakai pilihan berikutnya.", "Not available on this phone. The app uses the next option."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    com.arthatis.wallet.ai.ChatEngine.NanoStatus.Unsupported -> Text(tr("Tidak tersedia di device ini, silahkan pakai opsi lain.", "Not available on this device, please use another option."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     null -> Hint(tr("Memeriksa…", "Checking…"))
                 }
                 if (nano == com.arthatis.wallet.ai.ChatEngine.NanoStatus.NotInstalled || nano == com.arthatis.wallet.ai.ChatEngine.NanoStatus.Unsupported) Hint(tr("Detail: ", "Detail: ") + vm.nanoDetail())
@@ -319,7 +340,7 @@ fun BudgetsScreen(vm: AppViewModel) {
         TopBar(tr("Anggaran", "Budgets"), onBack = { vm.back() })
         Page {
             Body(tr("Anggaran bulanan per kategori dalam $currency. Tagihan bersifat tetap dan tidak dianggarkan.", "Monthly budget per category in $currency. Bills are fixed and not budgeted."))
-            ledger.liveCategories.filter { it.kind == EntryKind.expense && !it.hidden && it.key != "bills" }.forEach { c ->
+            ledger.liveCategories.filter { it.parentId == null && it.kind == EntryKind.expense && !it.hidden && it.key != "exp:tagihan" }.forEach { c ->
                 val line = lines[c.id]
                 AppCard(onClick = { text = line?.budgetMinor?.let { com.arthatis.wallet.core.toMajor(it, currency).toPlainString() } ?: ""; editing = c }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

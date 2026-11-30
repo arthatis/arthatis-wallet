@@ -88,7 +88,7 @@ class ChatTest {
     @Test fun parsesAmountCategoryAndWallet() {
         val d = assertNotNull(parseChat("bakso 25k pakai tunai", "IDR", wallets, cats))
         assertEquals(rp(25_000), d.amountMinor)
-        assertEquals("food", d.categoryId)
+        assertEquals("exp:makanan-minuman", d.categoryId)
         assertEquals("cash", d.walletId)
     }
 

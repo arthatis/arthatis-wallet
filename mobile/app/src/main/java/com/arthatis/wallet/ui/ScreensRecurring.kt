@@ -50,7 +50,7 @@ fun RecurringFormScreen(vm: AppViewModel, id: String?) {
     val currency = wallet?.currency ?: "IDR"
     var amount by remember { mutableStateOf(existing?.let { toMajor(it.amountMinor, ledger.wallet(it.walletId)?.currency ?: "IDR").toPlainString() } ?: "") }
     val minor = evaluateExpression(amount)?.let { runCatching { toMinor(it, currency) }.getOrNull() }
-    val cats = ledger.liveCategories.filter { !it.hidden && it.kind == kind }
+    val cats = ledger.liveCategories.filter { it.parentId == null && !it.hidden && it.kind == kind }
     val day = dayOfMonth.toIntOrNull()?.takeIf { it in 1..28 }
     val needsDay = freq == Frequency.monthly || freq == Frequency.yearly
     val ready = name.isNotBlank() && wallet != null && categoryId != null && minor != null && minor > 0 && (!needsDay || day != null)

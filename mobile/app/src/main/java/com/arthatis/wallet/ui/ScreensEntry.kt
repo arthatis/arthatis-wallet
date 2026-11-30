@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -98,9 +99,17 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
     val ledger by vm.ledger.collectAsState()
     val existing = route.editId?.let { id -> ledger.txs.firstOrNull { it.id == id } }
     val wallets = ledger.liveWallets
-    var kind by remember { mutableStateOf(existing?.kind ?: EntryKind.expense) }
+    var kind by remember { mutableStateOf(existing?.kind ?: route.kind ?: EntryKind.expense) }
+    val rates by vm.rates.collectAsState()
+    var toWalletId by remember { mutableStateOf<String?>(existing?.toWalletId) }
+    var rateText by remember { mutableStateOf("") }
+    var byAmount by remember { mutableStateOf(false) }
+    var receivedText by remember { mutableStateOf("") }
+    var feeText by remember { mutableStateOf("") }
+    var transferFailed by remember { mutableStateOf(false) }
     var expr by remember { mutableStateOf(existing?.let { com.arthatis.wallet.core.toMajor(it.amountMinor, ledger.wallet(it.walletId)?.currency ?: "IDR").toPlainString() } ?: "") }
     var categoryId by remember { mutableStateOf(existing?.categoryId) }
+    var subCategoryId by remember { mutableStateOf(existing?.subCategoryId) }
     var walletId by remember { mutableStateOf(existing?.walletId ?: route.walletId ?: wallets.firstOrNull()?.id) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var date by remember { mutableStateOf(existing?.occurredAt?.let { epochMillis(dayOf(it)) } ?: epochMillis(LocalDate.now(ZoneOffset.UTC))) }
@@ -113,9 +122,26 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
     val currency = wallet?.currency ?: "IDR"
     val value = evaluateExpression(expr.replace('×', '*').replace('−', '-'))
     val minor = value?.let { runCatching { toMinor(it, currency) }.getOrNull() }
-    val cats = ledger.liveCategories.filter { !it.hidden && it.kind == kind }
+    // Transfer math (used only when kind is transfer; the same rules as the former transfer screen).
+        val to = ledger.wallet(toWalletId)
+        val different = wallet != null && to != null && wallet.currency != to.currency
+        val pair = if (different) pairFor(wallet!!.currency, to!!.currency) else null
+        val apiRate = pair?.let { rates.api(it) }
+        val manual = parseRateInput(rateText)
+        val receivedInput = if (different && byAmount) receivedText.let { r -> evaluateExpression(r)?.let { runCatching { toMinor(it, to!!.currency) }.getOrNull() } }?.takeIf { it > 0 } else null
+        val fee = feeText.let { f -> evaluateExpression(f)?.let { runCatching { toMinor(it, to?.currency ?: "IDR") }.getOrNull() } }?.takeIf { it > 0 } ?: 0L
+        val effective = when {
+            receivedInput != null && minor != null && minor > 0 -> com.arthatis.wallet.core.rateFromAmounts(minor, wallet!!.currency, receivedInput, to!!.currency)
+            byAmount && different -> null
+            else -> manual ?: pair?.let { rates.effective(it) }
+        }
+        val gross = if (minor != null && wallet != null && to != null) {
+            if (!different) minor else receivedInput ?: effective?.let { r -> com.arthatis.wallet.core.Rates(emptyMap(), mapOf(pair!!.key to r)).convert(minor, wallet.currency, to.currency) }
+        } else null
+        val net = gross?.let { it - fee }
     val fallbackName = categoryName(ledger.category(categoryId))
     val savedMsg = tr("Transaksi disimpan", "Transaction saved")
+    val transferSavedMsg = tr("Transfer disimpan", "Transfer saved")
     val offlineSuffix = tr(" · offline", " · offline")
     val undoLabel = tr("Urungkan", "Undo")
 
@@ -138,7 +164,7 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
             val draft = vm.quickDraft(quick)
             quickBusy = false
             if (draft != null && draft.kind != EntryKind.transfer) {
-                kind = draft.kind; categoryId = draft.categoryId; draft.walletId?.let { walletId = it }
+                kind = draft.kind; categoryId = draft.categoryId; subCategoryId = null; draft.walletId?.let { walletId = it }
                 expr = toMajor(draft.amountMinor, ledger.wallet(draft.walletId ?: walletId)?.currency ?: currency).toPlainString(); note = quick
             }
         }
@@ -151,9 +177,9 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
         })
         Page {
             ChipRow {
-                AppChip(tr("Pengeluaran", "Expense"), kind == EntryKind.expense, { kind = EntryKind.expense; categoryId = null })
-                AppChip(tr("Pemasukan", "Income"), kind == EntryKind.income, { kind = EntryKind.income; categoryId = null })
-                DateChip(date) { date = it }
+                AppChip(tr("Pengeluaran", "Expense"), kind == EntryKind.expense, { kind = EntryKind.expense; categoryId = null; subCategoryId = null })
+                AppChip(tr("Pemasukan", "Income"), kind == EntryKind.income, { kind = EntryKind.income; categoryId = null; subCategoryId = null })
+                AppChip(tr("Transfer", "Transfer"), kind == EntryKind.transfer, { kind = EntryKind.transfer; categoryId = null; subCategoryId = null }, leading = Icons.Rounded.SwapHoriz)
             }
             val typedPlain = expr.isNotEmpty() && expr.all { it.isDigit() || it == '.' }
             Text(if (typedPlain) com.arthatis.wallet.core.currencyInfo(currency).symbol + com.arthatis.wallet.core.displayAmount(expr, currency).text else minor?.let { formatMinor(it, currency) } ?: com.arthatis.wallet.core.displayAmount(expr, currency).text.ifBlank { formatMinor(0, currency) }, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineLarge, color = if (minor == null && expr.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
@@ -161,13 +187,47 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
             if (existing == null) AppTextField(quick, { quick = it }, tr("Ketik cepat", "Quick entry"), supporting = tr("Ketik “bakso 25k” — AI akan isi sisanya.", "Type “lunch 25k” — AI fills in the rest."), trailing = { if (quickBusy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else AppIconButton(Icons.Rounded.AutoAwesome, { applyQuick() }, description = tr("Isi otomatis", "Autofill")) })
             Keypad(currency, ::key)
             FieldLabel(tr("Kategori", "Category"))
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                cats.forEach { c -> AppChip(categoryName(c), categoryId == c.id, { categoryId = c.id }, leading = categoryIcon(c.key)) }
-            }
+            CategoryPicker(ledger, kind, categoryId, subCategoryId, { categoryId = it }, { subCategoryId = it })
             FieldLabel(tr("Dompet", "Wallet"))
-            WalletPicker(wallet, ledger, { walletId = it.id })
+            WalletPicker(wallet, ledger, { walletId = it.id; rateText = ""; receivedText = "" }, exclude = if (kind == EntryKind.transfer) toWalletId else null)
+            if (kind == EntryKind.transfer) {
+                FieldLabel(tr("Ke", "To"))
+                WalletPicker(to, ledger, { toWalletId = it.id; rateText = ""; receivedText = "" }, exclude = walletId)
+                if (different && pair != null) {
+                    AppCard(padding = 20.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(tr("Konversi mata uang", "Currency conversion"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            ChipRow {
+                                AppChip(tr("Pakai kurs", "By rate"), !byAmount, { byAmount = false })
+                                AppChip(tr("Pakai nominal diterima", "By amount received"), byAmount, { byAmount = true })
+                            }
+                            if (byAmount) {
+                                AmountField(receivedText, { receivedText = it }, to!!.currency, tr("Nominal diterima (sebelum fee)", "Amount received (before fee)"),
+                                    supporting = tr("Isi kalau kamu tahu nominal sebelum dan sesudah, tanpa tahu kursnya.", "Use this when you know both amounts but not the rate."))
+                                Hint(effective?.let { tr("Kurs ${pair.key} dihitung: ${formatRate(it)}", "Derived ${pair.key} rate: ${formatRate(it)}") } ?: tr("Isi nominal dikirim dan diterima.", "Fill in the amount sent and received."))
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(formatMinor(minor ?: 0, wallet!!.currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("=", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(gross?.let { formatMinor(it, to!!.currency) } ?: "—", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                                AppTextField(rateText, { rateText = it }, tr("Kurs ${pair.key}", "Rate ${pair.key}"), keyboard = KeyboardType.Decimal,
+                                    supporting = if (apiRate != null) tr("Otomatis dari API (${formatRate(apiRate)}) · ubah jika kurs terasa kurang akurat. Kosongkan untuk kembali ke kurs API.", "Automatic from the API (${formatRate(apiRate)}) · change it if it feels off. Clear it to use the API rate again.") else tr("Tidak ada kurs API. Isi manual, atau pakai nominal diterima.", "No API rate. Enter one, or use the amount received."))
+                            }
+                        }
+                    }
+                }
+                if (to != null) {
+                    AmountField(feeText, { feeText = it }, to.currency, tr("Fee (opsional)", "Fee (optional)"),
+                        supporting = tr("Dipotong dari yang diterima ${to.name}. Kosongkan bila gratis.", "Taken from what ${to.name} receives. Leave empty if free."),
+                        error = net != null && net < 0)
+                    net?.let { n -> Hint(if (fee > 0) tr("${to.name} menerima ${formatMinor(n, to.currency)} (setelah fee ${formatMinor(fee, to.currency)}).", "${to.name} receives ${formatMinor(n, to.currency)} (after a ${formatMinor(fee, to.currency)} fee).") else tr("${to.name} menerima ${formatMinor(n, to.currency)}.", "${to.name} receives ${formatMinor(n, to.currency)}.")) }
+                }
+            }
+            FieldLabel(tr("Tanggal", "Date"))
+            DateField(date) { date = it }
             AppTextField(note, { note = it }, tr("Catatan", "Note"), supporting = tr("Catatan (opsional)", "Note (optional)"), singleLine = false)
-            if (existing == null) {
+            if (existing == null && kind != EntryKind.transfer) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(tr("Ulangi otomatis", "Repeat automatically"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface); Hint(tr("Dicatat sendiri sesuai jadwal; pengingat H-1 hanya di HP ini.", "Logged on schedule; the day-before reminder stays on this phone.")) }
                     AppSwitch(repeat, { repeat = it })
@@ -177,12 +237,20 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Text(tr("Ingatkan H-1", "Remind the day before"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface); AppSwitch(remind, { remind = it }) }
                 }
             }
-            val categoryOk = categoryId != null
+            val categoryOk = categoryId != null || kind == EntryKind.transfer
             AppButton(tr("Simpan transaksi", "Save transaction"), {
                 val w = wallet ?: return@AppButton
                 val amount = minor ?: return@AppButton
+                if (kind == EntryKind.transfer) {
+                    val dest = to ?: return@AppButton
+                    scope.launch {
+                        val ok = vm.transfer(w, dest, amount, if (byAmount) null else manual, note.trim(), receivedInput, fee, categoryId, subCategoryId)
+                        if (ok) { vm.back(); vm.say(transferSavedMsg) } else transferFailed = true
+                    }
+                    return@AppButton
+                }
                 val saved = (existing ?: Tx(newId(), w.id, null, categoryId, kind, amount, occurredAt = date, updatedAt = 0)).copy(
-                    walletId = w.id, categoryId = categoryId, kind = kind, amountMinor = amount, note = note.trim(), occurredAt = date,
+                    walletId = w.id, categoryId = categoryId, subCategoryId = subCategoryId, kind = kind, amountMinor = amount, note = note.trim(), occurredAt = date,
                 )
                 val day = dayOf(date)
                 if (existing == null && repeat) {
@@ -193,7 +261,9 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
                 } else vm.saveTx(saved)
                 vm.back()
                 vm.say(savedMsg + if (vm.settings.value.connected) "" else offlineSuffix, undoLabel) { vm.deleteTx(saved) }
-            }, Modifier.fillMaxWidth(), enabled = minor != null && minor > 0 && wallet != null && categoryOk)
+            }, Modifier.fillMaxWidth(), enabled = minor != null && minor > 0 && wallet != null && categoryOk &&
+                (kind != EntryKind.transfer || (to != null && to.id != wallet?.id && net != null && net >= 0 && (!different || effective != null))))
+            if (transferFailed) Text(tr("Transfer gagal: kurs belum tersedia atau fee melebihi nominal.", "Transfer failed: no rate, or the fee is larger than the amount."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             if (!categoryOk && minor != null) Hint(tr("Pilih kategori dulu.", "Choose a category first."))
         }
     }
@@ -270,100 +340,5 @@ fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
             tr("Dompet dan $count transaksinya dihapus dari perangkat ini dan perangkat tersinkron.", "The wallet and its $count transactions are removed from this device and synced devices."),
             tr("Hapus", "Delete"), { confirmDelete = false },
         ) { confirmDelete = false; vm.deleteWallet(existing); vm.back() }
-    }
-}
-
-/**
- * M18. Across currencies the conversion card lets the user work by rate or, when they only know both amounts, by the
- * amount received. An optional fee (any transfer) is taken from what the recipient gets. A transfer category is kept.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-fun TransferScreen(vm: AppViewModel, route: Route.Transfer) {
-    val ledger by vm.ledger.collectAsState()
-    val rates by vm.rates.collectAsState()
-    val scope = rememberCoroutineScope()
-    var fromId by remember { mutableStateOf(route.fromId ?: ledger.liveWallets.firstOrNull()?.id) }
-    var toId by remember { mutableStateOf(ledger.liveWallets.firstOrNull { it.id != fromId }?.id) }
-    var amount by remember { mutableStateOf("") }
-    var rateText by remember { mutableStateOf("") }
-    var byAmount by remember { mutableStateOf(false) }
-    var receivedText by remember { mutableStateOf("") }
-    var feeText by remember { mutableStateOf("") }
-    val transferCats = ledger.liveCategories.filter { !it.hidden && it.kind == EntryKind.transfer }
-    var categoryId by remember { mutableStateOf(transferCats.firstOrNull { it.key == "transfer" }?.id ?: transferCats.firstOrNull()?.id) }
-    var failed by remember { mutableStateOf(false) }
-    val transferSaved = tr("Transfer disimpan", "Transfer saved")
-    val from = ledger.wallet(fromId); val to = ledger.wallet(toId)
-    fun minorOf(text: String, cur: String?) = cur?.let { c -> evaluateExpression(text)?.let { runCatching { toMinor(it, c) }.getOrNull() } }
-    val minor = minorOf(amount, from?.currency)
-    val different = from != null && to != null && from.currency != to.currency
-    val pair = if (different) pairFor(from!!.currency, to!!.currency) else null
-    val apiRate = pair?.let { rates.api(it) }
-    val manual = parseRateInput(rateText)
-    val receivedInput = if (different && byAmount) minorOf(receivedText, to?.currency)?.takeIf { it > 0 } else null
-    val fee = minorOf(feeText, to?.currency)?.takeIf { it > 0 } ?: 0L
-    val effective = when {
-        receivedInput != null && minor != null && minor > 0 -> com.arthatis.wallet.core.rateFromAmounts(minor, from!!.currency, receivedInput, to!!.currency)
-        byAmount && different -> null
-        else -> manual ?: pair?.let { rates.effective(it) }
-    }
-    // Gross = before the fee; what the destination wallet really gets is gross − fee.
-    val gross = if (minor != null && from != null && to != null) {
-        if (!different) minor else receivedInput ?: effective?.let { r -> com.arthatis.wallet.core.Rates(emptyMap(), mapOf(pair!!.key to r)).convert(minor, from.currency, to.currency) }
-    } else null
-    val net = gross?.let { it - fee }
-    Column(Modifier.fillMaxSize()) {
-        TopBar(tr("Transfer antar dompet", "Transfer between wallets"), onBack = { vm.back() })
-        Page {
-            FieldLabel(tr("Dari", "From"))
-            WalletPicker(from, ledger, { fromId = it.id; rateText = ""; receivedText = "" }, exclude = toId)
-            FieldLabel(tr("Ke", "To"))
-            WalletPicker(to, ledger, { toId = it.id; rateText = ""; receivedText = "" }, exclude = fromId)
-            AmountField(amount, { amount = it }, from?.currency ?: "IDR", tr("Nominal dikirim", "Amount sent"), supporting = if (from != null && minor != null) tr("Saldo ${from.name} setelah transfer: ${formatMinor(walletBalance(from, ledger.txs) - minor, from.currency)}.", "${from.name} balance after transfer: ${formatMinor(walletBalance(from, ledger.txs) - minor, from.currency)}.") else null)
-            if (different && from != null && to != null && pair != null) {
-                AppCard(padding = 20.dp) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tr("Konversi mata uang", "Currency conversion"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                        ChipRow {
-                            AppChip(tr("Pakai kurs", "By rate"), !byAmount, { byAmount = false })
-                            AppChip(tr("Pakai nominal diterima", "By amount received"), byAmount, { byAmount = true })
-                        }
-                        if (byAmount) {
-                            AmountField(receivedText, { receivedText = it }, to.currency, tr("Nominal diterima (sebelum fee)", "Amount received (before fee)"),
-                                supporting = tr("Isi kalau kamu tahu nominal sebelum dan sesudah, tanpa tahu kursnya.", "Use this when you know both amounts but not the rate."))
-                            Hint(effective?.let { tr("Kurs ${pair.key} dihitung: ${formatRate(it)}", "Derived ${pair.key} rate: ${formatRate(it)}") } ?: tr("Isi nominal dikirim dan diterima.", "Fill in the amount sent and received."))
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(formatMinor(minor ?: 0, from.currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                                Text("=", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(gross?.let { formatMinor(it, to.currency) } ?: "—", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                            }
-                            AppTextField(rateText, { rateText = it }, tr("Kurs ${pair.key}", "Rate ${pair.key}"), keyboard = KeyboardType.Decimal,
-                                supporting = if (apiRate != null) tr("Otomatis dari API (${formatRate(apiRate)}) · ubah jika kurs terasa kurang akurat. Kosongkan untuk kembali ke kurs API.", "Automatic from the API (${formatRate(apiRate)}) · change it if it feels off. Clear it to use the API rate again.") else tr("Tidak ada kurs API. Isi manual, atau pakai nominal diterima.", "No API rate. Enter one, or use the amount received."))
-                        }
-                    }
-                }
-            }
-            if (from != null && to != null) {
-                AmountField(feeText, { feeText = it }, to.currency, tr("Fee (opsional)", "Fee (optional)"),
-                    supporting = tr("Dipotong dari yang diterima ${to.name}. Kosongkan bila gratis.", "Taken from what ${to.name} receives. Leave empty if free."),
-                    error = net != null && net < 0)
-                net?.let { n -> Hint(if (fee > 0) tr("${to.name} menerima ${formatMinor(n, to.currency)} (setelah fee ${formatMinor(fee, to.currency)}).", "${to.name} receives ${formatMinor(n, to.currency)} (after a ${formatMinor(fee, to.currency)} fee).") else tr("${to.name} menerima ${formatMinor(n, to.currency)}.", "${to.name} receives ${formatMinor(n, to.currency)}.")) }
-            }
-            if (transferCats.isNotEmpty()) {
-                FieldLabel(tr("Kategori", "Category"))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    transferCats.forEach { c -> AppChip(categoryName(c), categoryId == c.id, { categoryId = c.id }, leading = categoryIcon(c.key)) }
-                }
-            }
-            if (failed) Text(tr("Transfer gagal: kurs belum tersedia atau fee melebihi nominal.", "Transfer failed: no rate, or the fee is larger than the amount."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            AppButton(tr("Transfer ${minor?.let { formatMinor(it, from?.currency ?: "IDR") } ?: ""}".trim(), "Transfer ${minor?.let { formatMinor(it, from?.currency ?: "IDR") } ?: ""}".trim()), {
-                scope.launch {
-                    val ok = vm.transfer(from!!, to!!, minor!!, if (byAmount) null else manual, "", receivedInput, fee, categoryId)
-                    if (ok) { vm.back(); vm.say(transferSaved) } else failed = true
-                }
-            }, Modifier.fillMaxWidth(), enabled = from != null && to != null && from.id != to.id && minor != null && minor > 0 && net != null && net >= 0 && (!different || effective != null))
-        }
     }
 }

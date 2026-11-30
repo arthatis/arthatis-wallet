@@ -179,7 +179,7 @@ fun HomeScreen(vm: AppViewModel) {
             }
             BalanceHero(
                 total = total?.let { formatMinor(it, currency) } ?: "—",
-                subtitle = if (total == null) tr("Kurs belum tersedia. Ketuk Pengaturan → Mata uang & kurs.", "Rates unavailable. Open Settings → Currency & rates.") else tr("${ledger.liveWallets.size} dompet · dalam $currency · Masuk/Keluar = transaksi bulan ini", "${ledger.liveWallets.size} wallets · in $currency · Income/Expense = this month's transactions") + (if (extras.isEmpty()) "" else "\n$extras"),
+                subtitle = if (total == null) tr("Kurs belum tersedia. Ketuk Pengaturan → Mata uang & kurs.", "Rates unavailable. Open Settings → Currency & rates.") else extras,
                 statusChip = chip,
                 incomeLabel = tr("Masuk", "Income"), income = flow?.let { formatMinor(it.incomeMinor, currency, Sign.Plus) } ?: "—",
                 expenseLabel = tr("Keluar", "Expense"), expense = flow?.let { formatMinor(it.expenseMinor, currency, Sign.Minus) } ?: "—",

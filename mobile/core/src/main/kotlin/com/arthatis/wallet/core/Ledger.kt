@@ -120,13 +120,14 @@ fun buildTransfer(
     receivedMinor: Long? = null,
     feeMinor: Long = 0,
     categoryId: String? = null,
+    subCategoryId: String? = null,
 ): Tx? {
     if (from.id == to.id || amountMinor <= 0 || feeMinor < 0) return null
     val fee = feeMinor.takeIf { it > 0 }
     if (from.currency == to.currency) {
         val net = amountMinor - feeMinor
         if (net < 0) return null
-        return Tx(id, from.id, to.id, categoryId, EntryKind.transfer, amountMinor, net, null, note, occurredAt, null, now, feeMinor = fee)
+        return Tx(id, from.id, to.id, categoryId, EntryKind.transfer, amountMinor, net, null, note, occurredAt, null, now, feeMinor = fee, subCategoryId = subCategoryId)
     }
     val pair = pairFor(from.currency, to.currency)
     val gross: Long
@@ -141,7 +142,7 @@ fun buildTransfer(
     }
     val net = gross - feeMinor
     if (net < 0) return null
-    return Tx(id, from.id, to.id, categoryId, EntryKind.transfer, amountMinor, net, effective.toPlainString(), note, occurredAt, null, now, feeMinor = fee)
+    return Tx(id, from.id, to.id, categoryId, EntryKind.transfer, amountMinor, net, effective.toPlainString(), note, occurredAt, null, now, feeMinor = fee, subCategoryId = subCategoryId)
 }
 
 /** The pair rate (as [pairFor] orients it) implied by sending [sentMinor] and receiving [receivedMinor]. */

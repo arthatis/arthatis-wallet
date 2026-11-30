@@ -164,6 +164,7 @@ fun ReceiptScreen(vm: AppViewModel) {
     var engineUsed by remember { mutableStateOf<com.arthatis.wallet.ai.Engine?>(null) }
     var printedTotal by remember { mutableStateOf<Long?>(null) }
     var categoryId by remember { mutableStateOf<String?>(null) }
+    var subCategoryId by remember { mutableStateOf<String?>(null) }
     var walletId by remember { mutableStateOf(ledger.liveWallets.firstOrNull()?.id) }
     val file = remember { File(ctx.cacheDir, "receipt.jpg") }
     val uri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file) }
@@ -193,7 +194,6 @@ fun ReceiptScreen(vm: AppViewModel) {
     }
 
     val picked = lines.filter { it.selected }.mapNotNull { it.line.amountMinor }
-    val cats = ledger.liveCategories.filter { !it.hidden && it.kind == EntryKind.expense }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Foto struk", "Receipt photo"), onBack = { vm.back() })
         Page {
@@ -243,9 +243,7 @@ fun ReceiptScreen(vm: AppViewModel) {
             }
             if (lines.isNotEmpty()) {
                 FieldLabel(tr("Kategori", "Category"))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    cats.forEach { c -> AppChip(categoryName(c), categoryId == c.id, { categoryId = c.id }, leading = categoryIcon(c.key)) }
-                }
+                CategoryPicker(ledger, EntryKind.expense, categoryId, subCategoryId, { categoryId = it }, { subCategoryId = it })
                 FieldLabel(tr("Dompet", "Wallet"))
                 WalletPicker(wallet, ledger, { walletId = it.id })
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(tr("Pisah per item", "Split per item"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface); AppSwitch(split, { split = it }) }
@@ -255,8 +253,8 @@ fun ReceiptScreen(vm: AppViewModel) {
                     val now = System.currentTimeMillis()
                     // Split: discounts come off the largest lines so no entry is negative; tax/fees get their own entry.
                     if (split) com.arthatis.wallet.core.splitReceipt(lines.filter { it.selected }.map { it.line }).forEach { (text, minor) ->
-                        vm.saveTx(Tx(newId(), w.id, null, categoryId, EntryKind.expense, minor, note = text, occurredAt = now, updatedAt = 0))
-                    } else vm.saveTx(Tx(newId(), w.id, null, categoryId, EntryKind.expense, total, note = tr0("Struk", "Receipt"), occurredAt = now, updatedAt = 0))
+                        vm.saveTx(Tx(newId(), w.id, null, categoryId, EntryKind.expense, minor, note = text, occurredAt = now, updatedAt = 0, subCategoryId = subCategoryId))
+                    } else vm.saveTx(Tx(newId(), w.id, null, categoryId, EntryKind.expense, total, note = tr0("Struk", "Receipt"), occurredAt = now, updatedAt = 0, subCategoryId = subCategoryId))
                     vm.back(); vm.say(vm.t("Tersimpan.", "Saved."))
                 }, Modifier.fillMaxWidth(), enabled = picked.isNotEmpty() && picked.sum() > 0 && wallet != null && categoryId != null)
                 if (categoryId == null) Hint(tr("Pilih kategori dulu.", "Choose a category first."))

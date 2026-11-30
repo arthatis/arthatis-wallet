@@ -51,7 +51,7 @@ sealed interface Route {
     data object Onboarding : Route
     data object Main : Route
     data class WalletDetail(val id: String) : Route
-    data class AddTx(val walletId: String? = null, val editId: String? = null) : Route
+    data class AddTx(val walletId: String? = null, val editId: String? = null, val kind: EntryKind? = null) : Route
     data object Receipt : Route
     data object AddWallet : Route
     data class Transfer(val fromId: String?) : Route
@@ -248,9 +248,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteWallet(w: Wallet) { viewModelScope.launch { repo.deleteWallet(w); runSync() } }
 
     /** Returns false when a needed rate is missing (the UI then asks for a manual rate). */
-    suspend fun transfer(from: Wallet, to: Wallet, amountMinor: Long, manualRate: BigDecimal?, note: String, receivedMinor: Long? = null, feeMinor: Long = 0, categoryId: String? = null): Boolean {
+    suspend fun transfer(from: Wallet, to: Wallet, amountMinor: Long, manualRate: BigDecimal?, note: String, receivedMinor: Long? = null, feeMinor: Long = 0, categoryId: String? = null, subCategoryId: String? = null): Boolean {
         val tx = buildTransfer(newId(), from, to, amountMinor, rates.value, manualRate, System.currentTimeMillis(), 0, note, receivedMinor, feeMinor,
-            categoryId ?: ledger.value.liveCategories.firstOrNull { it.key == "transfer" }?.id) ?: return false
+            categoryId, subCategoryId = subCategoryId) ?: return false
         repo.saveTx(tx); runSync(); return true
     }
 
@@ -442,9 +442,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun confirmEmailDraft(d: com.arthatis.wallet.email.EmailDraft, walletId: String, categoryId: String?) {
+    fun confirmEmailDraft(d: com.arthatis.wallet.email.EmailDraft, walletId: String, categoryId: String?, subCategoryId: String? = null) {
         viewModelScope.launch {
-            repo.saveTx(Tx(newId(), walletId, null, categoryId, d.kind, d.amountMinor, note = d.note, occurredAt = d.receivedAt, updatedAt = 0))
+            repo.saveTx(Tx(newId(), walletId, null, categoryId, d.kind, d.amountMinor, note = d.note, occurredAt = d.receivedAt, updatedAt = 0, subCategoryId = subCategoryId))
             graph.emailDrafts.remove(d.id); loadEmailDrafts(); runSync()
         }
     }

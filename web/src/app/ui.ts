@@ -1,3 +1,4 @@
+import type { CategoryIcon } from "./categories";
 // Tiny rendering helpers. No framework: pages return HTML strings, `on()` wires delegated events.
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -45,8 +46,17 @@ const P: Record<string, string> = {
   wi_shopping: "M18 6h-2c0-2.21-1.79-4-4-4S8 3.79 8 6H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-8 4c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2zm2-6c1.1 0 2 .9 2 2h-4c0-1.1.9-2 2-2zm4 6c0 .55-.45 1-1 1s-1-.45-1-1V8h2v2z",
   wi_coin: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.31-8.86c-1.77-.45-2.34-.94-2.34-1.67 0-.84.79-1.43 2.1-1.43 1.38 0 1.9.66 1.94 1.64h1.71c-.05-1.34-.87-2.57-2.49-2.97V5H10.9v1.69c-1.51.32-2.72 1.3-2.72 2.81 0 1.79 1.49 2.69 3.66 3.21 1.95.46 2.34 1.15 2.34 1.87 0 .53-.39 1.39-2.1 1.39-1.6 0-2.23-.72-2.32-1.64H8.04c.1 1.7 1.36 2.66 2.86 2.97V19h2.34v-1.67c1.52-.29 2.72-1.16 2.73-2.77-.01-2.2-1.9-2.96-3.66-3.42z",
   send: "M2.01 21 23 12 2.01 3 2 10l15 2-15 2z",
+  bolt: "M7 2v11h3v9l7-12h-4l4-8z",
+  movie: "M18 4l2 4h-3l-2-4h-2l2 4h-4l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z",
+  heart: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
 };
 export const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] ?? P.cat}"/></svg>`;
+/** Drawing for a category icon name (categories.ts CATEGORY_ICONS). Same meanings as the phone's categoryIcon(). */
+const CATEGORY_GLYPH: Record<CategoryIcon, string> = {
+  food: "food", shopping: "wi_shopping", bills: "bolt", transport: "wi_car", entertainment: "movie", home: "wi_home",
+  health: "heart", credit: "wi_card", savings: "wi_savings", gift: "wi_gift", cash: "wi_cash", transfer: "swap",
+};
+export const categoryIcon = (name: CategoryIcon) => icon(CATEGORY_GLYPH[name]);
 
 export const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel);
 export const $$ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => [...root.querySelectorAll<T>(sel)];
@@ -66,7 +76,8 @@ export function toast(message: string) {
 }
 
 /** Opens a modal form. Resolves with the form data, or null when cancelled. */
-export function dialog(title: string, body: string, ok = t("Simpan", "Save"), danger = false): Promise<FormData | null> {
+/** `mount` runs once the form is in the DOM and before it is shown, for fields that need live wiring. */
+export function dialog(title: string, body: string, ok = t("Simpan", "Save"), danger = false, mount?: (form: HTMLFormElement) => void): Promise<FormData | null> {
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body}<div class="actions"><button type="button" class="btn text" data-x>${t("Batal", "Cancel")}</button><button class="btn${danger ? " danger" : ""}" value="ok">${esc(ok)}</button></div></form>`;
@@ -75,6 +86,7 @@ export function dialog(title: string, body: string, ok = t("Simpan", "Save"), da
     d.querySelector("form")!.addEventListener("submit", () => { result = new FormData(d.querySelector("form")!); });
     d.querySelector("[data-x]")!.addEventListener("click", () => d.close());
     d.addEventListener("close", () => { d.remove(); resolve(result); });
+    mount?.(d.querySelector("form")!);
     d.showModal();
   });
 }

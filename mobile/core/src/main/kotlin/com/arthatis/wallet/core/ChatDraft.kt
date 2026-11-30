@@ -20,15 +20,14 @@ private val amountPattern = Regex("""(\d+(?:[.,]\d+)?)(?:\s*)(jt|juta|rb|ribu|k|
 
 /** Keyword → default category key. */
 private val keywords = mapOf(
-    "lunch" to "food", "makan" to "food", "food" to "food", "kopi" to "food", "bakso" to "food",
-    "grab" to "transport", "gojek" to "transport", "transport" to "transport", "ojek" to "transport",
-    "bensin" to "fuel", "bbm" to "fuel", "shell" to "fuel", "fuel" to "fuel",
-    "tokopedia" to "shopping", "shopping" to "shopping", "belanja" to "shopping",
-    "listrik" to "bills", "pln" to "bills", "bill" to "bills", "tagihan" to "bills",
-    "sewa" to "home", "rent" to "home",
-    "netflix" to "fun", "movie" to "fun", "bioskop" to "fun",
-    "obat" to "health", "dokter" to "health", "apotek" to "health", "kesehatan" to "health",
-    "gaji" to "salary", "salary" to "salary",
+    "lunch" to "exp:makanan-minuman", "makan" to "exp:makanan-minuman", "food" to "exp:makanan-minuman", "kopi" to "exp:makanan-minuman", "bakso" to "exp:makanan-minuman",
+    "grab" to "exp:transportasi", "gojek" to "exp:transportasi", "transport" to "exp:transportasi", "ojek" to "exp:transportasi",
+    "bensin" to "exp:transportasi", "bbm" to "exp:transportasi", "shell" to "exp:transportasi", "fuel" to "exp:transportasi",
+    "tokopedia" to "exp:belanja", "shopping" to "exp:belanja", "belanja" to "exp:belanja",
+    "listrik" to "exp:tagihan", "pln" to "exp:tagihan", "bill" to "exp:tagihan", "tagihan" to "exp:tagihan",
+    "sewa" to "exp:tagihan", "rent" to "exp:tagihan",
+    "netflix" to "exp:hiburan", "movie" to "exp:hiburan", "bioskop" to "exp:hiburan",
+    "obat" to "exp:kesehatan", "dokter" to "exp:kesehatan", "apotek" to "exp:kesehatan", "kesehatan" to "exp:kesehatan",
 )
 
 /**

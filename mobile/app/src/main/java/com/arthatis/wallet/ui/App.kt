@@ -97,7 +97,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                             is Route.AddTx -> AddTxScreen(vm, r)
                             Route.Receipt -> ReceiptScreen(vm)
                             Route.AddWallet -> AddWalletScreen(vm)
-                            is Route.Transfer -> TransferScreen(vm, r)
+                            is Route.Transfer -> AddTxScreen(vm, Route.AddTx(walletId = r.fromId, kind = com.arthatis.wallet.core.EntryKind.transfer))
                             Route.Chat -> ChatScreen(vm)
                             is Route.BarengDetail -> BarengDetailScreen(vm, r.id)
                             Route.BarengCreate -> BarengCreateScreen(vm)

@@ -118,9 +118,21 @@ class Session {
   // --- Records ------------------------------------------------------------------------------
   put<T extends { id: string; updatedAt: number; deletedAt: number | null }>(entity: string, record: T) {
     const r = { ...record, updatedAt: Date.now() };
-    this.rows.set(this.key(entity, r.id), { entity, id: r.id, json: JSON.stringify(r), updatedAt: r.updatedAt, deletedAt: r.deletedAt, dirty: true });
+    this.stage(entity, r);
     void this.persist(); emit(); void this.sync();
     return r;
+  }
+
+  /** Several records in one go (one persist and one sync), e.g. the default categories. */
+  putMany<T extends { id: string; updatedAt: number; deletedAt: number | null }>(entity: string, records: T[]) {
+    if (!records.length) return;
+    const now = Date.now();
+    for (const record of records) this.stage(entity, { ...record, updatedAt: now });
+    void this.persist(); emit(); void this.sync();
+  }
+
+  private stage(entity: string, r: { id: string; updatedAt: number; deletedAt: number | null }) {
+    this.rows.set(this.key(entity, r.id), { entity, id: r.id, json: JSON.stringify(r), updatedAt: r.updatedAt, deletedAt: r.deletedAt, dirty: true });
   }
 
   private of<T>(entity: string): T[] {
