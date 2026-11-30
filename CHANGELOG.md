@@ -1,6 +1,18 @@
 # Changelog
 
-Versions follow [SemVer](https://semver.org). During `0.0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
+Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
+
+## [0.1.0] — pre-release
+
+- **Categories and sub-categories.** Each category can have optional sub-categories (`Belanja → Fashion`). A category is required when recording; a sub-category is optional. Sub-categories inherit the parent's color and have no icon of their own.
+- **New default categories** (expense, income, and transfer groups). The 0.0.5 defaults are hidden, not deleted, so old transactions keep their category.
+- **Transactions show the sub-category** when one is set, otherwise the category. Reports and the phone and web lists use the same rule.
+- **Transfer is a normal entry type** in the Add transaction form, next to Expense and Income: pick the destination wallet, rate or received amount, fee, and category. The separate transfer screen is gone.
+- **Date field** spans the full width, matching the wallet and note fields.
+- **Settings → Categories** can add a sub-category under any category. The web lets you change a top-level category's color and icon.
+- **CSV** gains a `subcategory` column. Files with the old nine columns still import. Categories match by kind and name.
+- **Web mirror** has parity: category tree, chooser, CSV import with deduplication, and the transfer edit path that keeps the transfer's category.
+- English labels for the default categories.
 
 ## [0.0.5] — pre-release
 
