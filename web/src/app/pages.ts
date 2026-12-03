@@ -6,7 +6,7 @@ import {
 } from "./model";
 import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIconName, categoryLabel, categoryWrites, rootCategories, rootEdit, subCategories, type CategoryIcon } from "./categories";
 import { session } from "./session";
-import { categoryIcon, confirmDialog, dialog, download, esc, field, icon, lang, select, t, toast } from "./ui";
+import { categoryIcon, confirmDialog, dialog, download, emptyState, esc, field, icon, lang, select, t, toast } from "./ui";
 import { fetchRates } from "./rates";
 
 export interface Ctx { ledger: Ledger; rates: Rates; currency: string; navigate: (page: string) => void; rerender: () => void }
@@ -90,9 +90,9 @@ export function dashboard(c: Ctx): string {
   </div>
   ${chartsBlock(c)}
   <div class="section-title">${t("Dompet", "Wallets")}<span class="grow"></span><button class="link" data-act="go" data-page="wallets">${t("Lihat semua", "See all")}</button></div>
-  <div class="grid cols-3">${byBalance(wallets, l, currency, rates).slice(0, 3).map((w) => walletRow(w, l)).join("") || `<p class="muted">${t("Belum ada dompet.", "No wallets yet.")}</p>`}</div>
+  <div class="grid cols-3">${byBalance(wallets, l, currency, rates).slice(0, 3).map((w) => walletRow(w, l)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>
   <div class="section-title">${t("Transaksi terbaru", "Recent transactions")}<span class="grow"></span><button class="link" data-act="go" data-page="transactions">${t("Lihat semua", "See all")}</button></div>
-  <div class="list">${live(l.txs).slice(0, 5).map((x) => txRow(x, l)).join("") || `<p class="muted">${t("Belum ada transaksi.", "No transactions yet.")}</p>`}</div>`;
+  <div class="list">${live(l.txs).slice(0, 5).map((x) => txRow(x, l)).join("") || emptyState("sleepy", t("Belum ada transaksi.", "No transactions yet."))}</div>`;
 }
 
 const PALETTE = ["var(--primary)", "var(--tertiary)", "#8B5000", "#6750A4", "#B3261E", "#00696E"];
@@ -103,7 +103,7 @@ function categoryCard(c: Ctx, from: number, until: number): string {
   const slices = top.map((s, i) => ({ label: catName(c.ledger.categories.find((x) => x.id === s.categoryId)), value: s.minor, color: PALETTE[i % PALETTE.length]! }));
   const legend = top.map((s, i) => `<div style="display:flex;gap:8px;align-items:center"><i style="width:10px;height:10px;border-radius:2px;background:${PALETTE[i % PALETTE.length]}"></i><span style="flex:1">${esc(catName(c.ledger.categories.find((x) => x.id === s.categoryId)))}</span><span>${esc(formatMinor(s.minor, c.currency))}</span><span class="muted small" style="width:36px;text-align:right">${total ? Math.round((s.minor * 100) / total) : 0}%</span></div>`).join("");
   return `<div class="card"><div class="section-title">${t("Pengeluaran per kategori", "Spending by category")}</div><p class="muted small">${esc(monthLong(from))} · total ${esc(formatMinor(total, c.currency))}</p>
-    <div class="donut-wrap">${donut(slices, formatMinor(total, c.currency), t("Keluar", "Spent"))}<div style="display:grid;gap:8px">${legend || `<span class="muted">${t("Belum ada pengeluaran.", "No spending yet.")}</span>`}</div></div></div>`;
+    <div class="donut-wrap">${donut(slices, formatMinor(total, c.currency), t("Keluar", "Spent"))}<div style="display:grid;gap:8px">${legend || `${emptyState("happy-coin", t("Belum ada pengeluaran.", "No spending yet."), true)}`}</div></div></div>`;
 }
 
 function budgetCard(c: Ctx, from: number, until: number): string {
@@ -113,7 +113,7 @@ function budgetCard(c: Ctx, from: number, until: number): string {
     const cat = c.ledger.categories.find((x) => x.id === b.categoryId); const spent = spend.get(b.categoryId) ?? 0; const over = spent > b.monthlyMinor;
     return `<div style="display:grid;gap:6px"><div style="display:flex;justify-content:space-between"><b>${esc(catName(cat))}</b><span class="muted small">${esc(formatMinor(spent, c.currency))} ${t("dari", "of")} ${esc(formatMinor(b.monthlyMinor, c.currency))}</span></div><div class="bar ${over ? "over" : ""}"><i style="width:${Math.min(100, (spent * 100) / b.monthlyMinor)}%"></i></div></div>`;
   }).join("");
-  return `<div class="card"><div class="section-title">${t("Anggaran vs realisasi", "Budget vs actual")}<span class="grow"></span><button class="link" data-act="edit-budgets">${t("Atur", "Edit")}</button></div><p class="muted small">${esc(monthLong(from))}</p>${rows || `<p class="muted">${t("Belum ada anggaran. Atur di sini atau di HP (Pengaturan → Anggaran).", "No budgets yet. Set them here or on your phone (Settings → Budgets).")}</p>`}<p class="muted small">${t("Tagihan bersifat tetap — tidak dianggarkan.", "Bills are fixed — not budgeted.")}</p></div>`;
+  return `<div class="card"><div class="section-title">${t("Anggaran vs realisasi", "Budget vs actual")}<span class="grow"></span><button class="link" data-act="edit-budgets">${t("Atur", "Edit")}</button></div><p class="muted small">${esc(monthLong(from))}</p>${rows || emptyState("thinking", t("Belum ada anggaran. Atur di sini atau di HP (Pengaturan → Anggaran).", "No budgets yet. Set them here or on your phone (Settings → Budgets)."), true)}<p class="muted small">${t("Tagihan bersifat tetap — tidak dianggarkan.", "Bills are fixed — not budgeted.")}</p></div>`;
 }
 
 // --- Transactions -------------------------------------------------------------------------------
@@ -124,7 +124,7 @@ export function transactions(c: Ctx, state: { q: string; f: string }): string {
   const chip = (id: string, label: string) => `<button class="chip" data-act="filter" data-f="${id}" aria-pressed="${state.f === id}">${label}</button>`;
   return `<div class="search">${icon("search")}<input id="q" value="${esc(state.q)}" placeholder="${t("Cari transaksi, dompet…", "Search transactions, wallets…")}" autocomplete="off"></div>
   <div class="chips">${chip("all", t("Semua", "All"))}${chip("income", t("Pemasukan", "Income"))}${chip("expense", t("Pengeluaran", "Expenses"))}<span style="flex:1"></span><button class="btn" data-act="add-tx">${icon("add")}${t("Tambah transaksi", "Add transaction")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button></div>
-  ${[...groups.entries()].sort((a, b) => b[0] - a[0]).map(([d, xs]) => `<p class="muted">${esc(dateLong(d))}</p><div class="list">${xs.map((x) => txRow(x, l)).join("")}</div>`).join("") || `<p class="muted">${t("Tidak ada transaksi.", "No transactions.")}</p>`}`;
+  ${[...groups.entries()].sort((a, b) => b[0] - a[0]).map(([d, xs]) => `<p class="muted">${esc(dateLong(d))}</p><div class="list">${xs.map((x) => txRow(x, l)).join("")}</div>`).join("") || emptyState("sleepy", t("Tidak ada transaksi.", "No transactions."))}`;
 }
 
 /**
@@ -257,7 +257,7 @@ export function wallets(c: Ctx): string {
   // Cash and investments first; credit cards (debt, not an asset) last.
   const ws = [...live(c.ledger.wallets)].sort((a, b) => Number(a.kind === "kartu") - Number(b.kind === "kartu"));
   return `<div style="display:flex;gap:8px"><button class="btn" data-act="add-wallet">${icon("add")}${t("Tambah dompet", "Add wallet")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button></div>
-  <div class="grid cols-2">${ws.map((w) => `<div style="display:flex;gap:8px;align-items:center">${walletRow(w, c.ledger)}<button class="btn text danger sm" data-act="del-wallet" data-id="${w.id}" aria-label="${t("Hapus", "Delete")}">${icon("del")}</button></div>`).join("") || `<p class="muted">${t("Belum ada dompet.", "No wallets yet.")}</p>`}</div>
+  <div class="grid cols-2">${ws.map((w) => `<div style="display:flex;gap:8px;align-items:center">${walletRow(w, c.ledger)}<button class="btn text danger sm" data-act="del-wallet" data-id="${w.id}" aria-label="${t("Hapus", "Delete")}">${icon("del")}</button></div>`).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>
   <p class="muted small">${t("Mata uang dompet tidak bisa diubah setelah dibuat.", "A wallet's currency can't be changed after it's created.")}</p>`;
 }
 
@@ -298,7 +298,7 @@ export function recurringSection(c: Ctx): string {
     const w = c.ledger.wallets.find((x) => x.id === r.walletId); const cur = w?.currency ?? "IDR";
     return `<div class="row"><button class="row" data-act="edit-recurring" data-id="${r.id}" style="flex:1"><span class="texts"><b>${esc(r.name)}</b><span class="muted small">${t(...FREQ[r.frequency]!)} · ${esc(formatMinor(r.amountMinor, cur))}${r.paused ? ` · ${t("dijeda", "paused")}` : ""}</span></span></button><button class="btn text sm" data-act="toggle-recurring" data-id="${r.id}">${r.paused ? t("Lanjut", "Resume") : t("Jeda", "Pause")}</button><button class="btn text sm danger" data-act="del-recurring" data-id="${r.id}" aria-label="${t("Hapus", "Delete")}">${icon("del")}</button></div>`;
   }).join("");
-  return `<div class="card"><div class="section-title">${t("Transaksi berulang", "Recurring")}<span class="grow"></span><button class="btn tonal sm" data-act="add-recurring">${icon("add")}${t("Tambah", "Add")}</button></div>${rows || `<p class="muted">${t("Belum ada. Gaji, tagihan, langganan — catat sekali.", "None yet. Salary, bills, subscriptions — log once.")}</p>`}<p class="muted small">${t("Ditambahkan otomatis oleh HP saat harinya tiba.", "Added automatically by your phone when the day comes.")}</p></div>`;
+  return `<div class="card"><div class="section-title">${t("Transaksi berulang", "Recurring")}<span class="grow"></span><button class="btn tonal sm" data-act="add-recurring">${icon("add")}${t("Tambah", "Add")}</button></div>${rows || emptyState("happy-coin", t("Belum ada. Gaji, tagihan, langganan — catat sekali.", "None yet. Salary, bills, subscriptions — log once."), true)}<p class="muted small">${t("Ditambahkan otomatis oleh HP saat harinya tiba.", "Added automatically by your phone when the day comes.")}</p></div>`;
 }
 
 const tt = (pair: string) => { const [a, b] = pair.split("|"); return t(a!, b ?? a!); };
@@ -421,6 +421,9 @@ export function ensureDefaultCategories() {
 
 const CAT_KIND: Record<EntryKind, [string, string]> = { expense: ["Pengeluaran", "Expense"], income: ["Pemasukan", "Income"], transfer: ["Transfer", "Transfer"] };
 
+/** Roots whose sub-categories are open in Settings. Empty = all closed (the default). */
+export const openCats = new Set<string>();
+
 /** Settings: root categories per kind with their sub-categories; hide/show any of them; add a sub-category under a root. */
 export function categoriesSection(c: Ctx): string {
   const all = live(c.ledger.categories);
@@ -429,10 +432,13 @@ export function categoriesSection(c: Ctx): string {
     const roots = all.filter((k) => !k.parentId && k.kind === kind).sort((a, b) => a.position - b.position);
     const rows = roots.map((r) => {
       const subs = all.filter((k) => k.parentId === r.id).sort((a, b) => a.position - b.position);
-      return `<div class="row"><span class="texts"><b><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${esc(r.color)};margin-right:8px"></i>${esc(catName(r))}</b>${r.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span><button class="btn text sm" data-act="cat-edit" data-id="${r.id}">${t("Ubah", "Edit")}</button><button class="btn text sm" data-act="cat-add-sub" data-id="${r.id}">${icon("add")}${t("Sub-kategori", "Sub-category")}</button>${hideBtn(r)}</div>`
-        + subs.map((s) => `<div class="row" style="padding-left:32px"><span class="texts"><span>${esc(catName(s))}</span>${s.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span>${hideBtn(s)}</div>`).join("");
+      const open = openCats.has(r.id);
+      // One card per root. Closed by default; the header toggles the sub-categories, which sit inside the card.
+      const head = `<div class="cat-head"><button class="cat-toggle" data-act="cat-toggle" data-id="${r.id}" aria-expanded="${open}" style="--wc:${esc(r.color)}"><i class="cat-dot"></i><span class="texts"><b>${esc(catName(r))}</b>${r.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span><span class="chev${open ? " open" : ""}">${icon("chev")}</span></button><button class="btn text sm" data-act="cat-edit" data-id="${r.id}">${t("Ubah", "Edit")}</button>${hideBtn(r)}</div>`;
+      const body = open ? `<div class="cat-body">${subs.map((s) => `<div class="cat-sub" style="--wc:${esc(r.color)}"><span class="texts">${esc(catName(s))}</span>${s.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}${hideBtn(s)}</div>`).join("")}<button class="btn text sm cat-add" data-act="cat-add-sub" data-id="${r.id}" aria-label="${t("Tambah sub-kategori", "Add sub-category")}" title="${t("Tambah sub-kategori", "Add sub-category")}">${icon("add")}</button></div>` : "";
+      return `<div class="cat-group">${head}${body}</div>`;
     }).join("");
-    return `<div class="section-title" style="font-size:14px">${t(...CAT_KIND[kind])}</div>${rows || `<p class="muted small">${t("Belum ada.", "None yet.")}</p>`}`;
+    return `<div class="section-title" style="font-size:14px">${t(...CAT_KIND[kind])}</div><div class="list">${rows || `<p class="muted small">${t("Belum ada.", "None yet.")}</p>`}</div>`;
   };
   return `<div class="card"><div class="section-title">${t("Kategori", "Categories")}</div><p class="muted small">${t("Sub-kategori mewarisi warna dan ikon kategori induk. Kategori bawaan yang lama disembunyikan, tidak dihapus.", "Sub-categories inherit the parent's colour and icon. Older default categories are hidden, not deleted.")}</p>${(["expense", "income", "transfer"] as EntryKind[]).map(block).join("")}</div>`;
 }

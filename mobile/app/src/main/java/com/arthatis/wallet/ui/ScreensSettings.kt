@@ -1,6 +1,18 @@
 package com.arthatis.wallet.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Category
@@ -70,11 +83,8 @@ private fun NavRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val ledger by vm.ledger.collectAsState()
-    val rates by vm.rates.collectAsState()
     val settings by vm.settings.collectAsState()
     val primary = ledger.profile?.primaryCurrency ?: "IDR"
-    var editRate by remember { mutableStateOf<RatePair?>(null) }
-    var rateText by remember { mutableStateOf("") }
     var editName by remember { mutableStateOf(false) }
     var nameText by remember { mutableStateOf("") }
     var confirmOut by remember { mutableStateOf(false) }
@@ -114,33 +124,13 @@ fun SettingsScreen(vm: AppViewModel) {
                 }
             }
 
-            AppCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(tr("Mata uang & kurs", "Currency & rates"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Hint(tr("Mata uang utama", "Main currency"))
-                    ChipRow { supportedCurrencies.forEach { c -> AppChip("${c.code} ${c.symbol}", primary == c.code, { vm.setPrimaryCurrency(c.code) }) } }
-                    Hint(tr("Saldo, total, dan input nominal mengikuti mata uang ini.", "Balances, totals and amount input follow this currency."))
-                    Hint(tr("Kurs penukaran", "Exchange rates"))
-                    listOf("USD", "SGD", "MYR", "EUR").map { RatePair(it, "IDR") }.forEach { pair ->
-                        val rate = rates.effective(pair)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(pair.key, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                            Column(horizontalAlignment = Alignment.End) {
-                                AppButton(rate?.let { "Rp${formatRate(it)}" } ?: "—", { rateText = rate?.let { r -> formatRate(r) } ?: ""; editRate = pair }, style = BtnStyle.Text, size = BtnSize.XS)
-                                Hint(if (rates.isManual(pair)) tr("Manual", "Manual") else tr("Otomatis · API", "Automatic · API"))
-                            }
-                        }
-                    }
-                    Hint(tr("Kurs dipakai untuk total saldo dan konversi antar dompet. Ketuk nilai kurs untuk mengubah manual — kosongkan untuk kembali ke kurs API.", "Rates are used for the total balance and conversions between wallets. Tap a rate to change it — clear it to return to the API rate."))
-                    AppButton(tr("Perbarui kurs", "Refresh rates"), { vm.refreshRates() }, style = BtnStyle.Tonal, size = BtnSize.S)
-                }
-            }
+            NavRow(Icons.Rounded.CurrencyExchange, tr("Mata uang & kurs", "Currency & rates"), primary) { vm.go(Route.Currencies) }
 
             AppCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Ollie(Pose.Wave, 48.dp)
                     Column {
-                        Text(tr("Tentang & open source", "About & open source"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(tr("Tentang", "About"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                         Text("Arthatis Wallet v${com.arthatis.wallet.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                         Hint(tr("Open source · Dibuat di Jakarta", "Open source · Made in Jakarta"))
                     }
@@ -148,14 +138,6 @@ fun SettingsScreen(vm: AppViewModel) {
             }
             if (settings.connected) AppButton(tr("Keluar dari server", "Sign out of server"), { confirmOut = true }, Modifier.fillMaxWidth(), style = BtnStyle.Outlined)
         }
-    }
-    editRate?.let { pair ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { editRate = null }, title = { Text(tr("Kurs ${pair.key}", "Rate ${pair.key}")) },
-            text = { AppTextField(rateText, { rateText = it }, pair.key, keyboard = KeyboardType.Decimal, supporting = tr("Kosongkan untuk kembali ke kurs API.", "Leave empty to use the API rate.")) },
-            confirmButton = { androidx.compose.material3.TextButton({ vm.editRate(pair.base, pair.quote, parseRateInput(rateText)); editRate = null }) { Text(tr("Simpan", "Save")) } },
-            dismissButton = { androidx.compose.material3.TextButton({ editRate = null }) { Text(tr("Batal", "Cancel")) } },
-        )
     }
     if (editName) androidx.compose.material3.AlertDialog(
         onDismissRequest = { editName = false }, title = { Text(tr("Nama", "Name")) },
@@ -185,7 +167,7 @@ fun ServerSettingsScreen(vm: AppViewModel) {
             ServerPicker(mode, { mode = it; tested = null }, url, { url = it; tested = null }, tested, { scope.launch { testing = true; tested = vm.testServer(url); testing = false } }, testing)
             if (mode != ServerMode.None) GateFields(vm, gate, mode, url, tested == true)
             Hint(tr("Mengganti server mengunggah ulang datamu (terenkripsi) ke server baru. Wallet bareng tetap di server lamanya.", "Switching servers re-uploads your data (encrypted) to the new one. Shared wallets stay on the old server."))
-            AppButton(tr("Terapkan", "Apply"), { scope.launch { busy = true; val ok = vm.connect(mode, url.trim().trimEnd('/'), email = gate.email.trim(), emailCode = gate.code); busy = false; if (ok) { vm.back(); vm.say(updated) } } }, Modifier.fillMaxWidth(), enabled = (mode != ServerMode.Private || tested == true) && (mode == ServerMode.None || gate.ready), loading = busy)
+            AppButton(tr("Terapkan", "Apply"), { scope.launch { busy = true; val ok = vm.connect(mode, url.trim().trimEnd('/'), email = gate.email.trim(), emailCode = gate.code); busy = false; if (ok) { vm.back(); vm.say(updated) } } }, Modifier.fillMaxWidth(), enabled = (mode != ServerMode.Private || tested == true) && (mode == ServerMode.None || (gate.info != null && gate.ready)), loading = busy)
         }
     }
 }
@@ -205,7 +187,6 @@ fun RecurringScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Transaksi berulang", "Recurring"), onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Add, { vm.go(Route.RecurringForm()) }, description = tr("Tambah", "Add")) })
         Page(center = items.isEmpty()) {
-            Body(tr("Dicatat otomatis di HP ini sesuai jadwal. Pengingat H-1 berupa notifikasi lokal, bukan dari server.", "Logged automatically on this phone on schedule. The day-before reminder is a local notification, not from a server."))
             if (items.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada yang berulang", "Nothing recurring yet"), tr("Gaji, tagihan, langganan — catat sekali.", "Salary, bills, subscriptions — log once."), action = tr("Tambah", "Add"), onAction = { vm.go(Route.RecurringForm()) })
             items.forEach { r ->
                 val cur = ledger.wallet(r.walletId)?.currency ?: "IDR"
@@ -237,6 +218,7 @@ fun CategoriesScreen(vm: AppViewModel) {
     val ledger by vm.ledger.collectAsState()
     var adding by remember { mutableStateOf(false) }
     var addingSub by remember { mutableStateOf<Category?>(null) }
+    var openIds by remember { mutableStateOf(setOf<String>()) }
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(EntryKind.expense) }
     @Composable fun kindLabel(k: EntryKind) = when (k) { EntryKind.income -> tr("Pemasukan", "Income"); EntryKind.expense -> tr("Pengeluaran", "Expense"); EntryKind.transfer -> tr("Transfer", "Transfer") }
@@ -244,23 +226,51 @@ fun CategoriesScreen(vm: AppViewModel) {
         TopBar(tr("Kategori", "Categories"), onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Category, { adding = true }, description = tr("Tambah", "Add")) })
         Page {
             Body(tr("Kategori bawaan tidak bisa dihapus, hanya disembunyikan. Sub-kategori opsional dan mewarisi warna kategorinya.", "Default categories can't be deleted, only hidden. Sub-categories are optional and inherit their category's color."))
-            // Top-level categories first, each followed by its sub-categories.
-            // Legacy 0.0.5 defaults stay hidden and are not listed; they only keep old transactions readable.
+            // Each top-level category is one card. Tap its row to open the sub-categories inside the same card.
             ledger.liveCategories.filter { it.parentId == null && !(it.hidden && it.key in com.arthatis.wallet.core.legacyCategoryKeys) }.forEach { c ->
-                ListItem(categoryName(c), supporting = kindLabel(c.kind), leading = categoryIcon(c.key), trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AppButton(tr("Sub", "Sub"), { addingSub = c }, style = BtnStyle.Text, size = BtnSize.XS)
-                        if (c.key != null) AppSwitch(!c.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(hidden = !it)) } })
-                        else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                val subs = ledger.liveCategories.filter { it.parentId == c.id }
+                val open = c.id in openIds
+                val tint = hexColor(c.color)
+                AppCard(padding = 0.dp) {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = subs.isNotEmpty()) { openIds = if (open) openIds - c.id else openIds + c.id }
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Icon(categoryIcon(c.key), null, tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(Modifier.weight(1f)) {
+                                Text(categoryName(c), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                Hint(kindLabel(c.kind))
+                            }
+                            AppIconButton(Icons.Rounded.Add, { addingSub = c }, description = tr("Tambah sub-kategori", "Add sub-category"))
+                            if (c.key != null) AppSwitch(!c.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(hidden = !it)) } })
+                            else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                            if (subs.isNotEmpty()) androidx.compose.material3.Icon(
+                                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) tr("Tutup", "Collapse") else tr("Buka", "Expand"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (open && subs.isNotEmpty()) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                            subs.forEach { sub ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 44.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // A sub-category takes its parent's colour and has no icon of its own.
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(tint ?: MaterialTheme.colorScheme.onSurfaceVariant))
+                                    Text(categoryName(sub), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                                    if (sub.key != null) AppSwitch(!sub.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(hidden = !it)) } })
+                                    else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                                }
+                            }
+                        }
                     }
-                })
-                ledger.liveCategories.filter { it.parentId == c.id }.forEach { sub ->
-                    ListItem(categoryName(sub), supporting = tr("Sub-kategori", "Sub-category"), leading = null, trailing = {
-                        if (sub.key != null) AppSwitch(!sub.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(hidden = !it)) } })
-                        else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
-                    })
                 }
             }
+
         }
     }
     if (adding) androidx.compose.material3.AlertDialog(
@@ -370,4 +380,101 @@ fun BudgetsScreen(vm: AppViewModel) {
             dismissButton = { androidx.compose.material3.TextButton({ editing = null }) { Text(tr("Batal", "Cancel")) } },
         )
     }
+}
+
+
+/** Main currency, daily rates against IDR, and "Tambah mata uang" from the rates API list. */
+@Composable
+fun CurrencyScreen(vm: AppViewModel) {
+    val ledger by vm.ledger.collectAsState()
+    val rates by vm.rates.collectAsState()
+    val primary = ledger.profile?.primaryCurrency ?: "IDR"
+    var editRate by remember { mutableStateOf<RatePair?>(null) }
+    var rateText by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(tr("Mata uang & kurs", "Currency & rates"), onBack = { vm.back() })
+        Page {
+            AppCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(tr("Mata uang utama", "Main currency"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    ChipRow { supportedCurrencies.forEach { c -> AppChip("${c.code} ${c.symbol}", primary == c.code, { vm.setPrimaryCurrency(c.code) }) } }
+                    Hint(tr("Saldo, total, dan input nominal mengikuti mata uang ini.", "Balances, totals and amount input follow this currency."))
+                }
+            }
+            AppCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(tr("Kurs penukaran", "Exchange rates"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    supportedCurrencies.filter { it.code != "IDR" }.map { RatePair(it.code, "IDR") }.forEach { pair ->
+                        val rate = rates.effective(pair)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(pair.key, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                            Column(horizontalAlignment = Alignment.End) {
+                                // Flush to the right edge: no button padding, so the rate lines up with the hint below it.
+                                Text(
+                                    rate?.let { "Rp${formatRate(it)}" } ?: "—",
+                                    Modifier.clickable { rateText = rate?.let { r -> formatRate(r) } ?: ""; editRate = pair },
+                                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                )
+                                Hint(if (rates.isManual(pair)) tr("Manual", "Manual") else tr("Otomatis · API", "Automatic · API"), Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                        }
+                    }
+                    Hint(tr("Kurs dipakai untuk total saldo dan konversi antar dompet. Ketuk nilai kurs untuk mengubah manual — kosongkan untuk kembali ke kurs API.", "Rates are used for the total balance and conversions between wallets. Tap a rate to change it — clear it to return to the API rate."))
+                    AppButton(tr("Perbarui kurs", "Refresh rates"), { vm.refreshRates() }, style = BtnStyle.Tonal, size = BtnSize.S)
+                }
+            }
+            AppButton(tr("Tambah mata uang", "Add currency"), { adding = true }, Modifier.fillMaxWidth(), style = BtnStyle.Tonal, icon = Icons.Rounded.Add)
+        }
+    }
+    editRate?.let { pair ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editRate = null }, title = { Text(tr("Kurs ${pair.key}", "Rate ${pair.key}")) },
+            text = { AppTextField(rateText, { rateText = it }, pair.key, keyboard = KeyboardType.Decimal, supporting = tr("Kosongkan untuk kembali ke kurs API.", "Leave empty to use the API rate.")) },
+            confirmButton = { androidx.compose.material3.TextButton({ vm.editRate(pair.base, pair.quote, parseRateInput(rateText)); editRate = null }) { Text(tr("Simpan", "Save")) } },
+            dismissButton = { androidx.compose.material3.TextButton({ editRate = null }) { Text(tr("Batal", "Cancel")) } },
+        )
+    }
+    if (adding) AddCurrencyDialog(vm) { adding = false }
+}
+
+/** Lists every currency the rates API publishes; tapping one adds it. Already-added currencies are marked. */
+@Composable
+fun AddCurrencyDialog(vm: AppViewModel, onDone: () -> Unit) {
+    var list by remember { mutableStateOf<Map<String, String>?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { list = vm.availableCurrencies(); loaded = true }
+    val owned = supportedCurrencies.map { it.code }.toSet()
+    val shown = list?.entries?.filter { (code, name) -> query.isBlank() || code.contains(query, true) || name.contains(query, true) }?.sortedBy { it.key }.orEmpty()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone, title = { Text(tr("Tambah mata uang", "Add currency")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppTextField(query, { query = it }, tr("Cari kode atau nama", "Search code or name"))
+                when {
+                    !loaded -> Hint(tr("Memuat daftar…", "Loading list…"))
+                    list == null -> Hint(tr("Daftar mata uang tidak bisa dimuat. Periksa koneksi internet.", "Couldn't load the currency list. Check your connection."))
+                    shown.isEmpty() -> Hint(tr("Tidak ada yang cocok.", "Nothing matches."))
+                }
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    shown.forEach { (code, name) ->
+                        val has = code in owned
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = !has) { vm.addCurrency(code); onDone() }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(code, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                                Hint(name)
+                            }
+                            if (has) Hint(tr("Sudah ada", "Added"))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onDone) { Text(tr("Tutup", "Close")) } },
+    )
 }

@@ -12,6 +12,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -62,7 +69,8 @@ import com.arthatis.wallet.R
 import kotlin.math.PI
 import kotlin.math.sin
 
-enum class BtnStyle { Filled, Tonal, Outlined, Text }
+/** Danger: red gradient, for destructive actions such as deleting all data. */
+enum class BtnStyle { Filled, Tonal, Outlined, Text, Danger }
 enum class BtnSize(val height: Dp, val hPad: Dp, val icon: Dp) {
     XS(32.dp, 12.dp, 18.dp), S(40.dp, 16.dp, 18.dp), M(56.dp, 24.dp, 24.dp), L(72.dp, 32.dp, 24.dp)
 }
@@ -87,7 +95,9 @@ fun AppButton(
         BtnStyle.Tonal -> scheme.secondaryContainer to scheme.onSecondaryContainer
         BtnStyle.Outlined -> Color.Transparent to scheme.onSurfaceVariant
         BtnStyle.Text -> Color.Transparent to scheme.primary
+        BtnStyle.Danger -> scheme.error to Color.White
     }
+    val danger = if (enabled && style == BtnStyle.Danger) Brush.linearGradient(listOf(Color(0xFFE53935), Color(0xFFB71C1C))) else null
     val shape = RoundedCornerShape(if (pressed) (if (size == BtnSize.XS) 8.dp else 12.dp) else 1000.dp)
     val alive = enabled && !loading
     val bg = if (!enabled && style != BtnStyle.Text && style != BtnStyle.Outlined) scheme.onSurface.copy(alpha = .12f) else container
@@ -96,7 +106,7 @@ fun AppButton(
         modifier
             .heightIn(min = size.height)
             .clip(shape)
-            .background(bg, shape)
+            .then(if (danger != null) Modifier.background(danger, shape) else Modifier.background(bg, shape))
             .then(if (style == BtnStyle.Outlined) Modifier.borderStroke(scheme.outline, shape) else Modifier)
             .clickable(interactionSource = source, indication = null, enabled = alive, onClick = onClick)
             .padding(horizontal = size.hPad),
@@ -139,7 +149,11 @@ fun AppChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
             else -> null
         },
         shape = RoundedCornerShape(8.dp),
-        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+        ),
     )
 }
 
@@ -152,13 +166,26 @@ fun AppTextField(
     placeholder: String? = null, enabled: Boolean = true, minLines: Int = 1,
 ) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label) }, modifier = modifier.fillMaxWidth(),
+        value = value, onValueChange = onChange, label = { Text(label) }, modifier = modifier.fillMaxWidth().scrollIntoViewOnFocus(),
         supportingText = supporting?.let { { Text(it) } }, isError = error, singleLine = singleLine, enabled = enabled, minLines = minLines,
         placeholder = placeholder?.let { { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)) } },
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboard),
         shape = RoundedCornerShape(Radius.extraSmall), leadingIcon = leading, trailingIcon = trailing,
         visualTransformation = visualTransformation,
     )
+}
+
+/**
+ * Keeps a focused field above the keyboard: once the keyboard has risen, the enclosing scrolling page brings the field into view.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.scrollIntoViewOnFocus(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return this.bringIntoViewRequester(requester).onFocusChanged { state ->
+        if (state.isFocused) scope.launch { delay(350); requester.bringIntoView() }
+    }
 }
 
 /** Switch 52 × 32 (M3 default size). */
@@ -289,7 +316,7 @@ fun AmountField(
     }
     OutlinedTextField(
         value = value, onValueChange = { onChange(com.arthatis.wallet.core.sanitizeAmountInput(it, currency)) }, label = { Text(label) },
-        modifier = modifier.fillMaxWidth(), supportingText = supporting?.let { { Text(it) } }, isError = error, singleLine = true,
+        modifier = modifier.fillMaxWidth().scrollIntoViewOnFocus(), supportingText = supporting?.let { { Text(it) } }, isError = error, singleLine = true,
         prefix = { Text(com.arthatis.wallet.core.currencyInfo(currency).symbol) },
         visualTransformation = transformation,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -307,11 +334,11 @@ fun WalletStyleFields(icon: String, onIcon: (String) -> Unit, color: String?, on
             val selected = icon == key
             Box(
                 Modifier.size(48.dp).clip(RoundedCornerShape(Radius.medium))
-                    .background(if (selected) (tint?.copy(alpha = 0.18f) ?: MaterialTheme.colorScheme.secondaryContainer) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(if (selected) (tint ?: MaterialTheme.colorScheme.secondaryContainer) else MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(if (selected) 2.dp else 1.dp, if (selected) (tint ?: MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.medium))
                     .clickable { onIcon(key) },
                 contentAlignment = Alignment.Center,
-            ) { androidx.compose.material3.Icon(iconFor(key), key, tint = tint ?: MaterialTheme.colorScheme.onSecondaryContainer) }
+            ) { androidx.compose.material3.Icon(iconFor(key), key, tint = if (selected && tint != null) glyphOn(tint) else tint ?: MaterialTheme.colorScheme.onSecondaryContainer) }
         }
     }
     FieldLabel(tr("Warna", "Colour"))

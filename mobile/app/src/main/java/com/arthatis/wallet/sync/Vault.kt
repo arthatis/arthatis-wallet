@@ -45,9 +45,13 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
 
     val connected get() = prefs.serverUrl != null && prefs.token != null
 
-    /** Registers this phone as the first device of a new vault. No email, no account. */
+    /**
+     * Registers this phone as the first device of a new vault. No email, no account.
+     * Never registers twice: if this phone already has a vault on the current server, it is reused.
+     */
     suspend fun connect(label: String, email: String? = null, emailCode: String? = null) {
         ensureKeys()
+        if (connected && prefs.vaultId != null) return
         val keys = prefs.deviceKeys!!
         val res = http.call(
             "POST", "/v1/devices",

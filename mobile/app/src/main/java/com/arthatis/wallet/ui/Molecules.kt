@@ -141,12 +141,14 @@ fun AppCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, paddin
     ) { content() }
 }
 
+/** Glyph colour on a solid wallet colour: white on dark colours, near-black on light ones (yellow). */
+fun glyphOn(tint: Color): Color = if (tint.luminance() > 0.5f) Color(0xFF1A1C1A) else Color.White
+
 @Composable
 private fun LeadingIcon(icon: ImageVector, size: Dp, container: Color = MaterialTheme.colorScheme.secondaryContainer, tint: Color? = null) {
-    // Light colours (yellow) get a darker glyph so the icon stays readable on its pale tile.
-    val glyph = tint?.let { if (it.luminance() > 0.5f) androidx.compose.ui.graphics.lerp(it, Color.Black, 0.45f) else it }
-    Box(Modifier.size(size).clip(RoundedCornerShape(Radius.medium)).background(tint?.copy(alpha = 0.22f) ?: container), contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(24.dp), tint = glyph ?: MaterialTheme.colorScheme.onSecondaryContainer)
+    // A wallet colour fills the tile solid, so it reads the same in light and dark mode.
+    Box(Modifier.size(size).clip(RoundedCornerShape(Radius.medium)).background(tint ?: container), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(24.dp), tint = tint?.let(::glyphOn) ?: MaterialTheme.colorScheme.onSecondaryContainer)
     }
 }
 

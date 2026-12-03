@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -88,7 +91,7 @@ fun ChatScreen(vm: AppViewModel) {
                     else -> Bubble(false, m.text, m.time)
                 }
             }
-            if (thinking) item { Bubble(false, "…") }
+            if (thinking) item { ThinkingBubble() }
         }
         // Quick prompts: 16 dp gutter like the rest of the page, and they scroll sideways instead of overflowing.
         // The row spans the full width; empty 8 dp spacers at both ends (+ 8 dp gap) make the 16 dp gutter, so no chip is clipped while scrolling.
@@ -100,6 +103,32 @@ fun ChatScreen(vm: AppViewModel) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { SearchField(input, { input = it }, tr("Tanya Ollie…", "Ask Ollie…")) }
             Fab(Icons.AutoMirrored.Rounded.Send, { vm.ask(input, now()); input = "" }, description = tr("Kirim", "Send"))
+        }
+    }
+}
+
+/** AI is working: three dots that rise in turn, so the user can see the reply is still coming. */
+@Composable
+private fun ThinkingBubble() {
+    val scheme = MaterialTheme.colorScheme
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "thinking")
+    val phase by transition.animateFloat(
+        initialValue = 0f, targetValue = 3f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(durationMillis = 900, easing = androidx.compose.animation.core.LinearEasing), androidx.compose.animation.core.RepeatMode.Restart),
+        label = "phase",
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+        Row(
+            Modifier.background(scheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(3) { index ->
+                // Each dot is lifted while the phase passes its turn; the others stay low.
+                val lift = (1f - kotlin.math.abs(phase - index - 0.5f).coerceAtMost(1f)).coerceIn(0f, 1f)
+                Box(
+                    Modifier.size(8.dp).offset(y = (-6 * lift).dp).background(scheme.onSurfaceVariant.copy(alpha = 0.35f + 0.65f * lift), androidx.compose.foundation.shape.CircleShape),
+                )
+            }
         }
     }
 }

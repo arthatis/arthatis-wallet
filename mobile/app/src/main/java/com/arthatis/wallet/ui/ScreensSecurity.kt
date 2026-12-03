@@ -82,8 +82,7 @@ fun SecurityScreen(vm: AppViewModel) {
                         androidx.compose.material3.Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.primary)
                         Text(tr("E2EE aktif", "E2EE on"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     }
-                    Hint("TLS 1.3 · XChaCha20-Poly1305 · Argon2id · X25519 + ML-KEM-768")
-                    Body(tr("Server hanya menyimpan ciphertext. Kunci tidak pernah keluar dari perangkat.", "The server only stores ciphertext. Keys never leave the device."))
+                    Body(tr("Data dienkripsi di perangkat. Server hanya menyimpan data terenkripsi, dan kunci tidak pernah keluar dari perangkat.", "Data is encrypted on the device. The server only stores encrypted data, and keys never leave the device."))
                     AppButton(if (settings.recoveryCreated) tr("Buat recovery key baru", "Create a new recovery key") else tr("Buat recovery key", "Create recovery key"), { scope.launch { newKey = vm.createRecoveryKey() } }, style = BtnStyle.Tonal, size = BtnSize.S)
                     if (!settings.recoveryCreated) Hint(tr("Belum dibuat. Tanpa recovery key, data tidak bisa dipulihkan di HP baru.", "Not created yet. Without a recovery key, data can't be restored on a new phone."))
                 }
@@ -103,8 +102,12 @@ fun SecurityScreen(vm: AppViewModel) {
                 SectionTitle(tr("Email pemulihan (opsional)", "Recovery email (optional)"))
                 Hint(tr("Hanya untuk mengirim tautan pemulihan di HP baru. Kami kirim kode ke emailmu untuk memastikan itu milikmu. Data tetap butuh recovery key.", "Only used to send a recovery link on a new phone. We email you a code to confirm the address is yours. Your data still needs the recovery key."))
                 if (emailVerified) {
-                    Text(tr("Email terverifikasi ✓", "Email verified ✓"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
-                    AppButton(tr("Hapus email", "Remove email"), { scope.launch { runCatching { vm.vault.removeEmail() }; emailVerified = false; emailCodeSent = false; email = "" } }, style = BtnStyle.Text, size = BtnSize.S)
+                    val shown = settings.recoveryEmail
+                    Text(
+                        if (shown != null) tr("Terverifikasi: $shown ✓", "Verified: $shown ✓") else tr("Email terverifikasi ✓", "Email verified ✓"),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium,
+                    )
+                    AppButton(tr("Hapus email", "Remove email"), { scope.launch { runCatching { vm.vault.removeEmail() }; vm.prefs.recoveryEmail = null; vm.reloadSettings(); emailVerified = false; emailCodeSent = false; email = "" } }, style = BtnStyle.Text, size = BtnSize.S)
                 } else {
                     AppTextField(email, { email = it; emailError = null }, "Email", keyboard = KeyboardType.Email)
                     AppButton(if (emailCodeSent) tr("Kirim ulang kode", "Resend code") else tr("Kirim kode verifikasi", "Send verification code"), {
@@ -113,7 +116,7 @@ fun SecurityScreen(vm: AppViewModel) {
                     if (emailCodeSent) {
                         AppTextField(emailCode, { emailCode = it.filter(Char::isDigit).take(6); emailError = null }, tr("Kode 6 digit", "6-digit code"), keyboard = KeyboardType.Number, error = emailError != null)
                         AppButton(tr("Verifikasi", "Verify"), {
-                            scope.launch { emailBusy = true; val e = vm.vault.verifyEmailCode(emailCode); emailBusy = false; emailError = e?.let(::message); if (e == null) { emailVerified = true; emailCodeSent = false; emailCode = "" } }
+                            scope.launch { emailBusy = true; val e = vm.vault.verifyEmailCode(emailCode); emailBusy = false; emailError = e?.let(::message); if (e == null) { vm.prefs.recoveryEmail = email.trim(); vm.reloadSettings(); emailVerified = true; emailCodeSent = false; emailCode = "" } }
                         }, size = BtnSize.S, enabled = emailCode.length == 6, loading = emailBusy)
                     }
                     emailError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -242,12 +245,12 @@ fun DataBackupScreen(vm: AppViewModel, importPick: () -> Unit) {
             AppCard(padding = 20.dp) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("Laporan keuangan", "Financial report"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Hint(tr("Ringkasan, per kategori, per dompet, dan daftar transaksi dalam rentang tanggal, sebagai PDF.", "Summary, by category, by wallet and the transaction list for a date range, as a PDF."))
-                AppButton(tr("Buat laporan PDF", "Create PDF report"), { vm.go(Route.Report) }, Modifier.fillMaxWidth(), style = BtnStyle.Tonal)
+                AppButton(tr("Buat laporan PDF", "Create PDF report"), { vm.go(Route.Report) }, Modifier.fillMaxWidth(), style = BtnStyle.Filled)
             } }
             AppCard(padding = 20.dp) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("Impor data", "Import data"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Hint(tr("Gabungkan atau ganti data yang ada di perangkat ini.", "Merge into or replace the data on this device."))
-                AppButton(tr("Pilih file .arthatis / CSV", "Choose .arthatis / CSV file"), importPick, Modifier.fillMaxWidth(), style = BtnStyle.Outlined)
+                AppButton(tr("Pilih file .arthatis / CSV", "Choose .arthatis / CSV file"), importPick, Modifier.fillMaxWidth(), style = BtnStyle.Filled)
             } }
             Hint(buildString {
                 if (settings.lastExportAt > 0) append(tr("Ekspor terakhir · ", "Last export · ")).append(shortDate(com.arthatis.wallet.core.dayOf(settings.lastExportAt))).append(" · ")
@@ -257,7 +260,7 @@ fun DataBackupScreen(vm: AppViewModel, importPick: () -> Unit) {
             AppCard(padding = 20.dp) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("Zona berbahaya", "Danger zone"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 Hint(tr("Hapus semua data di perangkat ini. Pastikan kamu sudah mengekspor cadangan.", "Delete all data on this device. Make sure you've exported a backup."))
-                AppButton(tr("Hapus semua data", "Delete all data"), { wipe = true }, Modifier.fillMaxWidth(), style = BtnStyle.Outlined)
+                AppButton(tr("Hapus semua data", "Delete all data"), { wipe = true }, Modifier.fillMaxWidth(), style = BtnStyle.Danger)
             } }
         }
     }

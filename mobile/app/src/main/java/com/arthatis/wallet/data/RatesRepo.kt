@@ -14,7 +14,8 @@ import java.net.URL
 
 /** Daily rates straight from the phone to api.frankfurter.dev (v1). Nothing passes through our server. */
 class RatesRepo(private val prefs: Prefs) {
-    private val foreign = listOf("USD", "SGD", "MYR", "EUR")
+    /** Defaults plus whatever the user added; every one of them gets a daily rate against IDR. */
+    private val foreign get() = (listOf("USD", "SGD", "MYR", "EUR") + prefs.extraCurrencies).distinct()
 
     private fun cached(): Map<String, BigDecimal> =
         prefs.cachedRates.split(';').mapNotNull { part ->
@@ -40,6 +41,21 @@ class RatesRepo(private val prefs: Prefs) {
             prefs.ratesFetchedAt = System.currentTimeMillis()
         }
         any
+    }
+
+    /** Every currency the API publishes (`GET /v1/currencies`): code → English name. Null when the API can't be reached. */
+    suspend fun availableCurrencies(): Map<String, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val connection = URL("https://api.frankfurter.dev/v1/currencies").openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 8_000; connection.readTimeout = 8_000
+                if (connection.responseCode !in 200..299) return@runCatching null
+                val body = Json.parseToJsonElement(connection.inputStream.bufferedReader().readText()).jsonObject
+                body.mapValues { it.value.jsonPrimitive.content }
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
     }
 
     private fun fetch(base: String): BigDecimal? {

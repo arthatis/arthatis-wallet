@@ -1,6 +1,6 @@
 // Server administration (web only; shown to the admin vault). Metadata only: contents are ciphertext the server cannot read.
 import { session } from "./session";
-import { confirmDialog, dialog, esc, t, toast } from "./ui";
+import { confirmDialog, dialog, emptyState, esc, t, toast } from "./ui";
 
 export interface AdminVault {
   id: string; createdAt: number; email: string | null; isAdmin: boolean; suspendedAt: number | null;
@@ -44,7 +44,7 @@ export function adminPage(d: AdminData | null, failed: boolean): string {
     ${d.settings.mail ? "" : `<p class="error-text small">${t("Server ini belum punya SMTP, jadi mode email tidak bisa diaktifkan. Isi SMTP_HOST di .env.", "This server has no SMTP, so email mode can't be enabled. Set SMTP_HOST in .env.")}</p>`}
     ${d.settings.activation ? `<p class="muted small">${t("Aktivasi wajib diaktifkan di server ini: vault baru menunggu diaktifkan oleh layanan pembayaran.", "Activation is required on this server: new vaults wait to be activated by the billing service.")}</p>` : ""}</div>
   <div class="card"><div class="section-title">${t("Daftar email yang boleh mendaftar", "Emails allowed to register")}</div>
-    <div class="list">${d.allowlist.map((e) => `<div class="row"><span class="texts"><b>${esc(e)}</b></span><button class="btn text sm danger" data-act="admin-del-email" data-email="${esc(e)}">${t("Hapus", "Remove")}</button></div>`).join("") || `<p class="muted">${t("Belum ada.", "None yet.")}</p>`}</div>
+    <div class="list">${d.allowlist.map((e) => `<div class="row"><span class="texts"><b>${esc(e)}</b></span><button class="btn text sm danger" data-act="admin-del-email" data-email="${esc(e)}">${t("Hapus", "Remove")}</button></div>`).join("") || `${emptyState("mail", t("Belum ada.", "None yet."), true)}`}</div>
     <button class="btn tonal" data-act="admin-add-emails" style="width:fit-content">${t("Tambah email", "Add emails")}</button></div>
   <div class="section-title">${t("Vault", "Vaults")} (${d.vaults.length})</div>
   <div class="list">${d.vaults.map((v) => `<div class="row"><span class="texts"><b>${esc(v.id.slice(0, 8))}…${v.email ? ` · ${esc(v.email)}` : ""}</b><span class="muted small">${t("Dibuat", "Created")} ${esc(date(v.createdAt))} · ${t("terakhir aktif", "last active")} ${esc(date(v.lastSeenAt))} · ${v.devices} ${t("perangkat", "devices")}</span></span>${status(v, d.settings.activation)}
