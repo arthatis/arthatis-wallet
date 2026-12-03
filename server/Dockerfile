@@ -13,6 +13,7 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev
 COPY server/src ./src
 COPY --from=web /web/dist ./web
+RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 EXPOSE 8787
 USER node
