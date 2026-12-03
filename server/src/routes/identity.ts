@@ -101,6 +101,12 @@ export function identityRoutes(deps: AppDeps) {
     const now = deps.now();
     const first = (db.prepare("SELECT COUNT(*) AS n FROM vaults").get() as { n: number }).n === 0;
 
+    // One device key = one vault. A key the server already knows never gets a second vault or a new token:
+    // public keys are not secret and nothing here proves possession, so the app must reuse its existing session.
+    if (db.prepare("SELECT 1 FROM vaults WHERE sign_pub = ?").get(body.signPub)) {
+      return c.json({ error: "already_registered" }, 409);
+    }
+
     if (deps.policy.requireActivation && !first) {
       const ip = clientIp(c, deps.policy.trustProxy);
       const recent = (rate.get(ip) ?? []).filter((t) => now - t < 3_600_000);

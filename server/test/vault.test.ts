@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { makeApp, rec } from "./helpers.ts";
 
+describe("device registration", () => {
+  it("never creates a second vault for the same device key", async () => {
+    const { call } = makeApp();
+    const body = { label: "Pixel", signPub: "phone-sign", boxPub: "phone-box", kemPub: "phone-kem" };
+    const phone = await call("POST", "/v1/devices", { body });
+    expect(phone.status).toBe(201);
+    const again = await call("POST", "/v1/devices", { body });
+    expect(again.status).toBe(409);
+    expect(again.json).toEqual({ error: "already_registered" });
+    expect(again.json.token).toBeUndefined();
+
+    // the original session still works and still sees exactly one vault
+    const me = await call("GET", "/v1/vault", { token: phone.json.token });
+    expect(me.status).toBe(200);
+    expect(me.json.vaultId).toBe(phone.json.vaultId);
+  });
+
+  it("still lets a different device key register its own vault", async () => {
+    const { call, register } = makeApp();
+    await register();
+    const other = await call("POST", "/v1/devices", {
+      body: { label: "Tablet", signPub: "other-sign", boxPub: "other-box", kemPub: "other-kem" },
+    });
+    expect(other.status).toBe(201);
+  });
+});
+
 describe("vault sync", () => {
   it("rejects unauthenticated calls", async () => {
     const { call } = makeApp();

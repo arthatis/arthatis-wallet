@@ -174,7 +174,8 @@ fun OnboardingScreen(vm: AppViewModel) {
                 }, testing)
                 if (mode != ServerMode.None) GateFields(vm, gate, mode, url, tested == true)
             }
-            val ready = name.isNotBlank() && (mode != ServerMode.Private || tested == true) && (mode == ServerMode.None || gate.ready)
+            // Server rules must be known before finishing: until they load, the button stays off (no silent registration).
+            val ready = name.isNotBlank() && (mode != ServerMode.Private || tested == true) && (mode == ServerMode.None || (gate.info != null && gate.ready))
             AppButton(tr("Selesai & mulai", "Finish & start"), {
                 busy = true
                 val minor = evaluateExpression(opening)?.let { runCatching { toMinor(it, currency) }.getOrNull() } ?: 0L

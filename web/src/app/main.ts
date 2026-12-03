@@ -10,7 +10,7 @@ import QRCode from "qrcode";
 import pkg from "../../package.json";
 import { bindAmountInputs, fitAmounts, $, applyTheme, confirmDialog, dialog, esc, field, icon, lang, select, setLang, setTheme, t, theme, toast } from "./ui";
 
-type Page = "dashboard" | "transactions" | "wallets" | "bareng" | "reports" | "ai" | "data" | "settings" | "security" | "admin";
+type Page = "dashboard" | "transactions" | "wallets" | "bareng" | "reports" | "ai" | "data" | "settings" | "security" | "admin" | "currencies";
 const NAV: [Page, string, string, string][] = [
   ["dashboard", "Dashboard", "Dashboard", "dashboard"], ["transactions", "Transaksi", "Transactions", "tx"], ["wallets", "Dompet", "Wallets", "wallet"],
   ["bareng", "Bareng", "Shared", "groups"], ["reports", "Laporan", "Reports", "chart"], ["ai", "AI & privasi", "AI & privacy", "ai"],
@@ -18,7 +18,7 @@ const NAV: [Page, string, string, string][] = [
 ];
 
 const root = document.getElementById("root")!;
-let page: Page = ([...NAV.map((n) => n[0]), "security", "admin"] as Page[]).find((id) => id === location.hash.slice(2)) ?? "dashboard";
+let page: Page = ([...NAV.map((n) => n[0]), "security", "admin", "currencies"] as Page[]).find((id) => id === location.hash.slice(2)) ?? "dashboard";
 let txState = { q: "", f: "all" };
 let groups: GroupRow[] | null = null;
 let groupsError = false;
@@ -58,7 +58,7 @@ bindAmountInputs(groupAmount);
 // --- Login (W03) --------------------------------------------------------------------------------
 async function renderLogin() {
   applyTheme();
-  root.innerHTML = `<div class="login"><div class="left"><img src="/design/wave.png" alt="Ollie"><h1>Arthatis Web</h1><p>${t("Mirror penuh dari ponselmu. Bisa lihat, tambah, ubah, dan hapus — sama seperti di aplikasi.", "A full mirror of your phone. View, add, edit and delete — just like in the app.")}</p><ul><li>✓ ${t("CRUD penuh di browser", "Full CRUD in the browser")}</li><li>✓ ${t("Wallet bareng & anggota", "Shared wallets & members")}</li><li>✓ ${t("E2EE: server tidak bisa membaca", "E2EE: the server can't read it")}</li><li>✓ ${t("Cabut sesi kapan saja", "Revoke sessions any time")}</li></ul><span class="small">TLS 1.3 · XChaCha20-Poly1305 · ML-KEM-768</span></div>
+  root.innerHTML = `<div class="login"><div class="left"><img src="/design/wave.png" alt="Ollie"><h1>Arthatis Web</h1><p>${t("Mirror penuh dari ponselmu. Bisa lihat, tambah, ubah, dan hapus — sama seperti di aplikasi.", "A full mirror of your phone. View, add, edit and delete — just like in the app.")}</p><ul><li>✓ ${t("CRUD penuh di browser", "Full CRUD in the browser")}</li><li>✓ ${t("Wallet bareng & anggota", "Shared wallets & members")}</li><li>✓ ${t("E2EE: server tidak bisa membaca", "E2EE: the server can't read it")}</li><li>✓ ${t("Cabut sesi kapan saja", "Revoke sessions any time")}</li></ul></div>
     <div class="right"><div class="panel"><h1 style="font-size:28px">${t("Masuk dengan QR", "Sign in with QR")}</h1><p class="muted">${t("Buka Arthatis di ponsel, lalu pilih Pengaturan › Keamanan › Tambah sesi web.", "Open Arthatis on your phone, then Settings › Security › Add web session.")}</p><canvas id="qr" class="qr" width="240" height="240"></canvas><div id="login-status" class="muted"></div><div class="code" id="code"></div><p class="muted small">${t("Setujui hanya jika kamu membuka halaman ini.", "Approve only if you opened this page.")}</p><p class="muted small">${t("Belum punya aplikasi? Unduh gratis untuk Android.", "No app yet? Download it free for Android.")}</p></div></div></div>`;
   const status = $("#login-status")!;
   try {
@@ -92,6 +92,7 @@ function blockedBanner(): string {
 }
 
 function titleOf(p: Page) {
+  if (p === "currencies") return t("Mata uang & kurs", "Currency & rates");
   if (p === "security") return t("Keamanan & enkripsi", "Security & encryption");
   if (p === "admin") return t("Admin server", "Server admin");
   const n = NAV.find((x) => x[0] === p)!; return t(n[1], n[2]);
@@ -102,7 +103,7 @@ window.addEventListener("resize", () => fitAmounts());
 function render() {
   if (!session.linked) return;
   const c = ctx();
-  const active = page === "security" ? "settings" : page;
+  const active = page === "security" || page === "currencies" ? "settings" : page;
   root.innerHTML = `<div class="shell"><aside class="sidebar" aria-label="Menu"><div class="logo"><img src="/design/wave.png" alt="">Arthatis</div>${navItems().map(([id, a, b, ic]) => `<button class="nav" data-act="go" data-page="${id}" ${active === id ? 'aria-current="page"' : ""}>${icon(ic)}<span>${t(a, b)}</span></button>`).join("")}<span class="spacer"></span><div class="side-footer"><b class="small">${t("E2EE aktif", "E2EE on")}</b><span class="muted small">${t(`${sessionCount} sesi web · v${pkg.version}`, `${sessionCount} web sessions · v${pkg.version}`)}</span></div></aside>
     <div class="main"><header class="topbar"><h1>${esc(titleOf(page))}</h1><span class="pill ${session.online ? "" : "warn"}"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span><button class="btn outlined sm" data-act="logout">${icon("logout")}${t("Putuskan", "Unlink")}</button></header><main class="content" id="page">${blockedBanner()}${pageBody(c)}</main></div></div>`;
   wire(c);
@@ -120,6 +121,7 @@ function pageBody(c: P.Ctx): string {
     case "data": return P.dataPage(c);
     case "settings": return settingsPage(c);
     case "security": return securityPage();
+    case "currencies": return currenciesPage(c);
     case "admin": return A.adminPage(adminData, adminFailed);
   }
 }
@@ -146,30 +148,38 @@ function aiPage(c: P.Ctx): string {
   const msgs = chat.map((m) => `<div style="display:flex;justify-content:${m.me ? "flex-end" : "flex-start"}"><div style="max-width:70%;padding:12px;border-radius:16px;background:${m.me ? "var(--primaryContainer)" : "var(--surfaceContainerHigh)"};white-space:pre-wrap">${m.html}</div></div>`).join("");
   return `<div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">Ollie · Chat AI</div><p class="muted small">${t("Ketik transaksi (“bakso 25k”) untuk membuat draf, atau tanya soal keuanganmu. Draf selalu menunggu konfirmasimu.", "Type an entry (“lunch 25k”) to make a draft, or ask about your money. Drafts always wait for your confirmation.")}</p><div style="display:grid;gap:8px;max-height:420px;overflow:auto">${msgs || `<p class="muted">${t("Halo! Aku Ollie.", "Hi! I'm Ollie.")}</p>`}</div><div class="search"><input id="chat-in" placeholder="${t("Tanya Ollie…", "Ask Ollie…")}" autocomplete="off"><button class="btn sm" data-act="chat-send" aria-label="${t("Kirim", "Send")}">${icon("send")}</button></div></div>
   <div class="card"><div class="section-title">${t("AI & privasi", "AI & privacy")}</div><p class="muted">${t("Di web, Gemini Nano tidak tersedia (hanya di HP). Pilih salah satu — keduanya mengirim teks pertanyaan keluar dari browser, tanpa E2EE.", "Gemini Nano isn't available on the web (phone only). Pick one — both send the question text out of the browser, without E2EE.")}</p>
-    <label class="row"><span class="texts"><b>${t("AI di servermu (Ollama)", "AI on your server (Ollama)")}</b><span class="muted small">${t("Diatur lewat OLLAMA_URL di server.", "Configured with OLLAMA_URL on the server.")}</span></span><span class="switch"><input type="checkbox" id="ai-server" ${s.server ? "checked" : ""}></span></label>
-    <label class="row"><span class="texts"><b>${t("API pribadi (kunci milikmu)", "Your own API key")}</b><span class="muted small">${t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.")}</span></span><span class="switch"><input type="checkbox" id="ai-cloud" ${s.cloud ? "checked" : ""}></span></label>
+    <label class="row"><span class="texts"><b>${t("AI di servermu (Ollama)", "AI on your server (Ollama)")}</b><span class="muted small">${t("Diatur lewat OLLAMA_URL di server.", "Configured with OLLAMA_URL on the server.")}</span></span><span class="switch"><input type="checkbox" id="ai-server" ${s.server ? "checked" : ""}><i></i></span></label>
+    <label class="row"><span class="texts"><b>${t("API pribadi (kunci milikmu)", "Your own API key")}</b><span class="muted small">${t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.")}</span></span><span class="switch"><input type="checkbox" id="ai-cloud" ${s.cloud ? "checked" : ""}><i></i></span></label>
     <div id="ai-cloud-box" class="${s.cloud ? "" : "hidden"}" style="display:grid;gap:12px">${select("provider", t("Penyedia", "Provider"), [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["deepseek", "DeepSeek"]], s.provider)}${field("apikey", t("Kunci API", "API key"), "", { type: "password", hint: t("Kosongkan untuk mempertahankan kunci tersimpan.", "Leave empty to keep the stored key.") })}${field("model", t("Nama model (opsional)", "Model name (optional)"), s.model)}</div>
     <button class="btn tonal" data-act="save-ai" style="width:fit-content">${t("Simpan", "Save")}</button>
     <p class="muted small">${t("Server menyimpan data hanya sebagai ciphertext. AI hanya melihat ringkasan yang dikirim browsermu sendiri.", "The server only stores ciphertext. The AI only sees the summary your own browser sends.")} (${esc(c.currency)})</p></div></div>`;
 }
 
 // --- Settings & security (W04) ------------------------------------------------------------------
+/** A rate to IDR as shown on the currency page ("—" when no rate is known). */
+const rateToIdr = (c: P.Ctx, a: string) => { const r = c.rates.effective(a, "IDR"); return r ? `Rp${new Intl.NumberFormat("id-ID").format(r)}` : "—"; };
+
 function settingsPage(c: P.Ctx): string {
-  const rate = (a: string) => { const r = c.rates.effective(a, "IDR"); return r ? `Rp${new Intl.NumberFormat("id-ID").format(r)}` : "—"; };
   return `<div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">${t("Profil", "Profile")}</div>${field("name", t("Nama", "Name"), c.ledger.profile?.name ?? "")}<button class="btn tonal" data-act="save-name" style="width:fit-content">${t("Simpan nama", "Save name")}</button>
-    <div class="section-title">${t("Mata uang utama", "Main currency")}</div><div class="chips">${CURRENCIES.map((x) => `<button class="chip" data-act="primary" data-cur="${x.code}" aria-pressed="${c.currency === x.code}">${x.code} ${x.symbol}</button>`).join("")}</div>
     <div class="section-title">${t("Tema & bahasa", "Theme & language")}</div><div class="chips">${["light", "dark", "system"].map((v) => `<button class="chip" data-act="theme" data-v="${v}" aria-pressed="${theme() === v}">${v === "light" ? t("Terang", "Light") : v === "dark" ? t("Gelap", "Dark") : t("Sistem", "System")}</button>`).join("")}</div><div class="chips"><button class="chip" data-act="lang" data-v="id" aria-pressed="${lang() === "id"}">Indonesia</button><button class="chip" data-act="lang" data-v="en" aria-pressed="${lang() === "en"}">English</button></div>
     <button class="btn outlined" data-act="go" data-page="security" style="width:fit-content">${icon("lock")}${t("Keamanan & enkripsi", "Security & encryption")}</button></div>
-  <div class="card"><div class="section-title">${t("Mata uang & kurs", "Currency & rates")}</div>${["USD", "SGD", "MYR", "EUR"].map((a) => `<div class="row"><span class="texts"><b>${a}/IDR</b><span class="muted small">${c.rates.isManual(a, "IDR") ? t("Manual", "Manual") : t("Otomatis · API", "Automatic · API")}</span></span><button class="btn text sm" data-act="edit-rate" data-cur="${a}">${rate(a)}</button></div>`).join("")}<p class="muted small">${t("Kosongkan nilai untuk kembali ke kurs API.", "Clear a value to return to the API rate.")}</p><button class="btn tonal" data-act="refresh-rates" style="width:fit-content">${t("Perbarui kurs", "Refresh rates")}</button><p class="muted small">Arthatis Wallet v${pkg.version}</p></div></div>
+  <div class="card"><div class="section-title">${t("Mata uang & kurs", "Currency & rates")}</div><button class="row" data-act="go" data-page="currencies"><span class="texts"><b>${esc(c.currency)}</b><span class="muted small">${t("Mata uang utama dan kurs ke IDR", "Main currency and rates to IDR")}</span></span><span class="chev-side">${icon("chev")}</span></button><p class="muted small">Arthatis Wallet v${pkg.version}</p></div></div>
   <div style="margin-top:16px">${P.recurringSection(c)}</div>
   <div style="margin-top:16px">${P.categoriesSection(c)}</div>`;
 }
 
+/** Currency page: the main currency and the rates to IDR, moved out of Settings. */
+function currenciesPage(c: P.Ctx): string {
+  return `<button class="link" data-act="go" data-page="settings" style="justify-self:start">← ${t("Pengaturan", "Settings")}</button>
+  <div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">${t("Mata uang utama", "Main currency")}</div><div class="chips">${CURRENCIES.map((x) => `<button class="chip" data-act="primary" data-cur="${x.code}" aria-pressed="${c.currency === x.code}">${x.code} ${x.symbol}</button>`).join("")}</div></div>
+  <div class="card"><div class="section-title">${t("Kurs ke IDR", "Rates to IDR")}</div>${["USD", "SGD", "MYR", "EUR"].map((a) => `<div class="row"><span class="texts"><b>${a}/IDR</b><span class="muted small">${c.rates.isManual(a, "IDR") ? t("Manual", "Manual") : t("Otomatis · API", "Automatic · API")}</span></span><button class="btn text sm" data-act="edit-rate" data-cur="${a}">${rateToIdr(c, a)}</button></div>`).join("")}<p class="muted small">${t("Kosongkan nilai untuk kembali ke kurs API.", "Clear a value to return to the API rate.")}</p><button class="btn tonal" data-act="refresh-rates" style="width:fit-content">${t("Perbarui kurs", "Refresh rates")}</button></div></div>`;
+}
+
 function securityPage(): string {
   const gk = session.groupKeys();
-  return `<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p><span class="small muted">TLS 1.3 · XChaCha20-Poly1305 · Argon2id · X25519 + ML-KEM-768</span></div>
+  return `<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p></div>
   <div class="section-title">${t("Sesi web aktif", "Active web sessions")}</div><div class="list">${sessionsList.map((s) => `<div class="row"><span class="texts"><b>${esc(s.label)}${s.id === session.deviceId ? ` · ${t("sesi ini", "this session")}` : ""}</b><span class="muted small">${new Date(s.lastSeenAt).toLocaleString()}</span></span><button class="btn text sm danger" data-act="revoke" data-id="${s.id}">${t("Cabut", "Revoke")}</button></div>`).join("") || `<p class="muted">—</p>`}</div><button class="btn outlined" style="width:fit-content" data-act="revoke-all">${t("Cabut semua sesi web", "Revoke all web sessions")}</button>
-  <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP lewat X25519 + ML-KEM-768 dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone via X25519 + ML-KEM-768 and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>`;
+  <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>`;
 }
 
 async function loadSessions() {
@@ -205,6 +215,7 @@ function wire(c: P.Ctx) {
     "edit-budgets": () => void P.budgetsDialog(c),
     "export-arthatis": () => void P.exportArthatis(c),
     "export-csv": () => P.exportCsv(c),
+    "cat-toggle": (el) => { const id = el.dataset.id!; if (P.openCats.has(id)) P.openCats.delete(id); else P.openCats.add(id); render(); },
     "cat-hide": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) session.put(ENTITY.category, { ...k, hidden: !k.hidden }); },
     "cat-add-sub": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) void P.subCategoryDialog(c, k); },
     "cat-edit": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k && !k.parentId) void P.categoryDialog(c, k); },
@@ -297,7 +308,7 @@ async function boot() {
 
 window.addEventListener("hashchange", () => {
   const p = location.hash.slice(2) as Page;
-  if (p && p !== page && (p === "security" || p === "admin" || NAV.some((n) => n[0] === p))) { page = p; openGroup = null; render(); if (p === "admin") void refreshAdmin(); }
+  if (p && p !== page && (p === "security" || p === "admin" || p === "currencies" || NAV.some((n) => n[0] === p))) { page = p; openGroup = null; render(); if (p === "admin") void refreshAdmin(); }
 });
 void loadApiKey;
 void boot();

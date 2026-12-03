@@ -75,7 +75,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                 // Scrolling pages draw edge to edge down to the bottom (behind the nav bar / gesture bar) and reserve that
                 // space at the end of their content instead, so nothing is clipped by a padded box above the bar.
                 // Screens with controls pinned to the bottom (keypad, chat input, onboarding buttons) keep the inset padding.
-                val pinned = route is Route.AddTx || route == Route.Chat || route == Route.Welcome || route == Route.Onboarding || route == Route.Restore || route == Route.Loading
+                val pinned = route is Route.AddTx || route is Route.Transfer || route == Route.Chat || route == Route.Welcome || route == Route.Onboarding || route == Route.Restore || route == Route.Loading
                 val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val pageBottom = when { route == Route.Main -> padding.calculateBottomPadding(); pinned -> 0.dp; else -> navInset }
                 androidx.compose.runtime.CompositionLocalProvider(LocalPageBottom provides pageBottom) {
@@ -111,6 +111,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                             is Route.EditWallet -> AddWalletScreen(vm, r.id)
                             is Route.RecurringForm -> RecurringFormScreen(vm, r.id)
                             Route.Categories -> CategoriesScreen(vm)
+                            Route.Currencies -> CurrencyScreen(vm)
                             Route.AiSettings -> AiSettingsScreen(vm)
                             Route.Budgets -> BudgetsScreen(vm)
                             Route.LinkWeb -> LinkWebScreen(vm)

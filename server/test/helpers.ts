@@ -31,9 +31,12 @@ export function makeApp(overrides: Omit<Partial<AppDeps>, "policy"> & { policy?:
     });
     return { status: res.status, json: (await res.json().catch(() => null)) as any };
   };
+  // every call is a new device key, because one key may register only one vault
+  let keySeq = 0;
   const register = async (label = "Pixel") => {
+    const n = ++keySeq;
     const r = await call("POST", "/v1/devices", {
-      body: { label, signPub: "sign-pub-key", boxPub: "box-pub-key", kemPub: "kem-pub-key" },
+      body: { label, signPub: `sign-pub-${n}`, boxPub: `box-pub-${n}`, kemPub: `kem-pub-${n}` },
     });
     return r.json as { vaultId: string; deviceId: string; token: string };
   };

@@ -27,6 +27,9 @@ import com.arthatis.wallet.core.crypto.Crypto
 import com.arthatis.wallet.core.decodeArchive
 import com.arthatis.wallet.core.encodeArchive
 import com.arthatis.wallet.core.pairFor
+import com.arthatis.wallet.core.registerAddedCurrencies
+import com.arthatis.wallet.core.supportedCurrencies
+import kotlinx.coroutines.sync.withLock
 import com.arthatis.wallet.core.planMerge
 import com.arthatis.wallet.data.Ledger
 import com.arthatis.wallet.data.ServerMode
@@ -68,6 +71,7 @@ sealed interface Route {
     data class RecurringForm(val id: String? = null) : Route
     data class EditWallet(val id: String) : Route
     data object Categories : Route
+    data object Currencies : Route
     data object AiSettings : Route
     data object Budgets : Route
     data object LinkWeb : Route
@@ -78,7 +82,7 @@ sealed interface Route {
 
 data class Settings(
     val onboarded: Boolean, val theme: String, val lang: String, val serverMode: ServerMode, val serverUrl: String?,
-    val connected: Boolean, val recoveryCreated: Boolean, val lastExportAt: Long,
+    val connected: Boolean, val recoveryCreated: Boolean, val recoveryEmail: String?, val lastExportAt: Long,
 )
 
 data class SnackMsg(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
@@ -104,7 +108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val settings: StateFlow<Settings> = _settings
     private fun readSettings() = Settings(
         prefs.onboarded, prefs.theme, prefs.language, prefs.serverMode, prefs.serverUrl,
-        vault.connected, prefs.recoveryCreated, prefs.lastExportAt,
+        vault.connected, prefs.recoveryCreated, prefs.recoveryEmail, prefs.lastExportAt,
     )
     fun reloadSettings() { _settings.value = readSettings() }
 
@@ -141,6 +145,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(tab: Tab) { _tab.value = tab; _stack.update { it.takeWhile { r -> r != Route.Main } + Route.Main } }
 
     init {
+        registerAddedCurrencies(prefs.extraCurrencies)
         viewModelScope.launch {
             vault.ensureKeys()
             repo.ensureDefaults()
@@ -155,14 +160,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Onboarding ---------------------------------------------------------------------------
 
+    /** One onboarding run at a time: a second tap while saving is ignored, so no second wallet or vault appears. */
+    private val onboardLock = kotlinx.coroutines.sync.Mutex()
+
     fun finishOnboarding(name: String, currency: String, walletName: String, kind: WalletKind, icon: String, color: String?, openingMinor: Long, mode: ServerMode, url: String, email: String = "", emailCode: String = "") {
+        if (!onboardLock.tryLock()) return
         viewModelScope.launch {
-            repo.saveProfile(Profile(name = name.ifBlank { "—" }, primaryCurrency = currency, updatedAt = 0))
-            repo.saveWallet(Wallet(newId(), walletName.ifBlank { "Tunai" }, kind, currency, openingMinor, 0, 0, icon = icon, color = color))
-            prefs.onboarded = true
-            if (mode != ServerMode.None) connect(mode, url, silent = false, email = email, emailCode = emailCode)
-            reloadSettings()
-            reset(Route.Main)
+            try {
+                repo.saveProfile(Profile(name = name.ifBlank { "—" }, primaryCurrency = currency, updatedAt = 0))
+                repo.saveWallet(Wallet(newId(), walletName.ifBlank { "Tunai" }, kind, currency, openingMinor, 0, 0, icon = icon, color = color))
+                prefs.onboarded = true
+                if (mode != ServerMode.None) connect(mode, url, silent = false, email = email, emailCode = emailCode)
+                reloadSettings()
+                reset(Route.Main)
+            } finally {
+                onboardLock.unlock()
+            }
         }
     }
 
@@ -174,14 +187,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun connect(mode: ServerMode, url: String, silent: Boolean = false, email: String = "", emailCode: String = ""): Boolean =
         connectResult(mode, url, silent, email, emailCode) == null
 
-    /** Null on success, else an error code from the server (`wrong_code`, `email_not_allowed`, `rate_limited`, …) or `network`. */
-    suspend fun connectResult(mode: ServerMode, url: String, silent: Boolean = false, email: String = "", emailCode: String = ""): String? {
+    private val connectLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Null on success, else an error code from the server (`wrong_code`, `email_not_allowed`, `rate_limited`, …) or `network`.
+     * Choosing the server this phone is already registered on keeps the existing vault; only a different server registers.
+     */
+    suspend fun connectResult(mode: ServerMode, url: String, silent: Boolean = false, email: String = "", emailCode: String = ""): String? = connectLock.withLock {
+        val before = prefs.serverUrl
+        val wasRegistered = vault.connected && prefs.vaultId != null
+        if (mode == ServerMode.Private) prefs.privateUrl = url
+        val target = when (mode) {
+            ServerMode.None -> null
+            ServerMode.Hosted -> com.arthatis.wallet.data.HOSTED_URL
+            ServerMode.Private -> prefs.privateUrl.takeIf { it.isNotBlank() }
+        }
+        if (mode != ServerMode.None && wasRegistered && target == before) {
+            prefs.serverMode = mode
+            reloadSettings()
+            runSync()
+            // The register-code from the server gate is not a vault email code; email is bound from Keamanan instead.
+            if (email.isNotBlank() && !silent) say(t("Perangkat sudah terhubung. Atur email pemulihan di Keamanan.", "This device is already connected. Set the recovery email in Security."))
+            return@withLock null
+        }
         prefs.disconnect()
         prefs.serverMode = mode
-        if (mode == ServerMode.Private) prefs.privateUrl = url
-        if (mode == ServerMode.None) { reloadSettings(); return null }
-        return try {
+        if (mode == ServerMode.None) { reloadSettings(); return@withLock null }
+        if (target != before) prefs.recoveryEmail = null
+        try {
             vault.connect(android.os.Build.MODEL, email.ifBlank { null }, emailCode.ifBlank { null })
+            if (email.isNotBlank() && emailCode.isNotBlank()) prefs.recoveryEmail = email.trim()
             reloadSettings()
             runSync()
             null
@@ -208,6 +243,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         "rate_limited" -> t("Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.", "Too many registrations from this network. Try again later.")
         "mail_not_configured" -> t("Server ini belum punya pengiriman email (SMTP).", "This server has no email delivery (SMTP).")
         "resend_cooldown" -> t("Tunggu semenit sebelum meminta kode lagi.", "Wait a minute before asking for another code.")
+        "already_registered" -> t("Perangkat ini sudah terdaftar di server ini. Pulihkan akun untuk menyambungkannya lagi.", "This device is already registered on this server. Restore your account to reconnect it.")
         else -> t("Tidak bisa mendaftar di server ini.", "Couldn't register on this server.")
     }
 
@@ -278,6 +314,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else repo.saveOverride(RateOverride(key, value.toPlainString(), 0))
             rateTick.update { it + 1 }; runSync()
         }
+    }
+
+    /** Every currency the rates API publishes, for the "Tambah mata uang" list. Null when offline. */
+    suspend fun availableCurrencies(): Map<String, String>? = graph.rates.availableCurrencies()
+
+    /** Adds a currency from the API list. It gets a daily rate and can be picked like the defaults. */
+    fun addCurrency(code: String) {
+        val up = code.trim().uppercase()
+        if (up.isEmpty() || supportedCurrencies.any { it.code == up }) return
+        prefs.extraCurrencies = prefs.extraCurrencies + up
+        registerAddedCurrencies(prefs.extraCurrencies)
+        viewModelScope.launch { graph.rates.refresh(); rateTick.update { it + 1 }; reloadSettings() }
+        say(t("$up ditambahkan.", "$up added."))
     }
 
     fun refreshRates() { viewModelScope.launch { val ok = graph.rates.refresh(); rateTick.update { it + 1 }; if (!ok) say(t("Kurs tidak bisa diperbarui. Memakai kurs terakhir.", "Couldn't update rates. Using the last known rates.")) } }

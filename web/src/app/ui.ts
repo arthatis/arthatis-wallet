@@ -50,7 +50,11 @@ const P: Record<string, string> = {
   movie: "M18 4l2 4h-3l-2-4h-2l2 4h-4l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z",
   heart: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
 };
+P.chev = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z";
 export const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] ?? P.cat}"/></svg>`;
+/** Empty list: Ollie in a pose with one line. `compact` for a small list inside a card. Full width inside a grid. */
+export const emptyState = (pose: "wave" | "happy-coin" | "thinking" | "sleepy" | "worried" | "mail", text: string, compact = false) =>
+  `<div class="empty${compact ? " compact" : ""}"><img src="/design/${pose}.png" alt=""><p class="muted">${esc(text)}</p></div>`;
 /** Drawing for a category icon name (categories.ts CATEGORY_ICONS). Same meanings as the phone's categoryIcon(). */
 const CATEGORY_GLYPH: Record<CategoryIcon, string> = {
   food: "food", shopping: "wi_shopping", bills: "bolt", transport: "wi_car", entertainment: "movie", home: "wi_home",

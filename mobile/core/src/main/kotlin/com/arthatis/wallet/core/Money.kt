@@ -16,7 +16,7 @@ data class CurrencyInfo(
  * for decimals; the rest the other way round.
  */
 const val MONEY_SCALE = 4
-val supportedCurrencies = listOf(
+private val defaultCurrencies = listOf(
     CurrencyInfo("IDR", MONEY_SCALE, "Rp", '.', ',', minFraction = 0),
     CurrencyInfo("USD", MONEY_SCALE, "$"),
     CurrencyInfo("SGD", MONEY_SCALE, "S$"),
@@ -24,8 +24,17 @@ val supportedCurrencies = listOf(
     CurrencyInfo("EUR", MONEY_SCALE, "\u20ac", '.', ','),
 )
 
+@Volatile private var addedCurrencies: List<String> = emptyList()
+
+/** Defaults first, then the codes the user added (in order). Added codes use the code itself as prefix, e.g. `CHF `. */
+val supportedCurrencies: List<CurrencyInfo>
+    get() = defaultCurrencies + addedCurrencies.filter { add -> defaultCurrencies.none { it.code == add } }.map { CurrencyInfo(it, MONEY_SCALE, "$it\u00a0") }
+
+/** Called once at start-up and after the user adds a currency. Codes are upper-case ISO 4217. */
+fun registerAddedCurrencies(codes: List<String>) { addedCurrencies = codes.map { it.uppercase() }.distinct() }
+
 fun currencyInfo(code: String): CurrencyInfo =
-    supportedCurrencies.firstOrNull { it.code == code } ?: CurrencyInfo(code, MONEY_SCALE, code)
+    supportedCurrencies.firstOrNull { it.code == code } ?: CurrencyInfo(code, MONEY_SCALE, "$code\u00a0")
 
 enum class Sign { None, Plus, Minus }
 

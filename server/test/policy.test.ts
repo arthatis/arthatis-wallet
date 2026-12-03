@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import { purgeUnactivated } from "../src/purge.ts";
 import { makeApp, rec } from "./helpers.ts";
 
-const reg = (ctx: ReturnType<typeof makeApp>, extra: Record<string, unknown> = {}) =>
-  ctx.call("POST", "/v1/devices", { body: { label: "HP", signPub: "sign-pub-key", boxPub: "box-pub-key", kemPub: "kem-pub-key", ...extra } });
+// every registration is a new device key: one key may register only one vault
+let keySeq = 0;
+const reg = (ctx: ReturnType<typeof makeApp>, extra: Record<string, unknown> = {}) => {
+  const n = ++keySeq;
+  return ctx.call("POST", "/v1/devices", { body: { label: "HP", signPub: `sign-pub-${n}`, boxPub: `box-pub-${n}`, kemPub: `kem-pub-${n}`, ...extra } });
+};
 const SVC = { Authorization: "Bearer service-secret" };
 const svc = (ctx: ReturnType<typeof makeApp>, method: string, path: string, body?: unknown) =>
   ctx.call(method, path, { headers: SVC, body });

@@ -4,7 +4,7 @@ import * as C from "./crypto";
 import * as G from "./groupcrypto";
 import { formatMinor, toMajor, toMinor, evaluateAmount, newId } from "./model";
 import { session } from "./session";
-import { dialog, esc, field, select, t, toast, icon } from "./ui";
+import { dialog, emptyState, esc, field, select, t, toast, icon } from "./ui";
 
 interface Meta { name: string; kind: string; currency: string; targetMinor?: number | null; targetDay?: number | null }
 export interface GroupRow { id: string; role: string; status: string; epoch: number; memberCount: number; meta: Meta | null }
@@ -52,7 +52,7 @@ export function groupsPage(groups: GroupRow[] | null, error: boolean): string {
     const m = g.meta;
     return `<button class="card" style="text-align:left;border:0" data-act="open-group" data-id="${g.id}"><div class="section-title"><span class="grow">${esc(m?.name ?? t("Terkunci", "Locked"))}</span><span class="badge tertiary">${m?.kind === "investasi" ? t("Investasi", "Investment") : t("Tabungan", "Savings")}</span></div><span class="muted small">${t(`${g.memberCount} anggota`, `${g.memberCount} members`)}${m ? "" : " · " + t("kunci belum disalin dari HP", "key not mirrored from the phone yet")}</span><span class="link">${t("Lihat detail", "View details")} →</span></button>`;
   }).join("");
-  return `<p class="muted">${t("Membuat grup dan mengeluarkan anggota dilakukan di HP (kunci grup diputar di sana). Di web kamu bisa melihat, menambah kontribusi, memberi suara, dan menyetujui anggota.", "Creating groups and removing members happens on your phone (the group key is rotated there). On the web you can view, add contributions, vote, and approve members.")}</p><div class="grid cols-2">${cards || `<p class="muted">${t("Belum ada wallet bareng.", "No shared wallets yet.")}</p>`}</div>`;
+  return `<p class="muted">${t("Membuat grup dan mengeluarkan anggota dilakukan di HP (kunci grup diputar di sana). Di web kamu bisa melihat, menambah kontribusi, memberi suara, dan menyetujui anggota.", "Creating groups and removing members happens on your phone (the group key is rotated there). On the web you can view, add contributions, vote, and approve members.")}</p><div class="grid cols-2">${cards || emptyState("happy-coin", t("Belum ada wallet bareng.", "No shared wallets yet."))}</div>`;
 }
 
 export function groupDetailPage(v: GroupView, me: string): string {
@@ -68,7 +68,7 @@ export function groupDetailPage(v: GroupView, me: string): string {
   <div class="section-title">${t("Anggota", "Members")}</div><div class="list">${v.members.filter((x) => x.status === "active").map((x) => `<div class="row"><span class="avatar">${esc(x.name.slice(0, 1).toUpperCase())}</span><span class="texts"><b>${esc(x.name)}${x.vaultId === me ? ` (${t("kamu", "you")})` : ""}</b></span><span class="badge">${roleLabel(x.role)}</span></div>`).join("")}
     ${v.members.filter((x) => x.status === "pending").map((x) => `<div class="row"><span class="texts"><b>${t("Permintaan bergabung", "Join request")}</b><span class="muted small">${t("Menunggu persetujuan", "Awaiting approval")}</span></span>${manager ? `<button class="btn sm" data-act="approve-member" data-id="${v.row.id}" data-v="${x.vaultId}">${t("Setujui", "Approve")}</button>` : ""}</div>`).join("")}</div>
   ${v.approvals.filter((a) => a.status === "pending").length ? `<div class="section-title">${t("Persetujuan", "Approvals")}</div>${v.approvals.filter((a) => a.status === "pending").map((a) => `<div class="card"><b>${t("Penarikan", "Withdrawal")} ${esc(formatMinor(a.amountMinor, m.currency))}</b><span class="muted small">${t(`Butuh ${a.required} persetujuan. Saat ini: ${a.approvals}.`, `Needs ${a.required} approvals. So far: ${a.approvals}.`)} ${esc(a.note)}</span>${manager ? `<div class="chips"><button class="btn sm" data-act="vote" data-id="${v.row.id}" data-a="${a.id}" data-vote="approve">${t("Setujui", "Approve")}</button><button class="btn outlined sm" data-act="vote" data-id="${v.row.id}" data-a="${a.id}" data-vote="reject">${t("Tolak", "Reject")}</button></div>` : ""}</div>`).join("")}` : ""}
-  <div class="section-title">${t("Aktivitas", "Activity")}</div>${v.activity.length ? v.activity.slice(0, 10).map((a) => `<p>• ${esc(a.text)} · ${new Date(a.at).toLocaleDateString()}</p>`).join("") : `<p class="muted">${t("Belum ada aktivitas.", "No activity yet.")}</p>`}`;
+  <div class="section-title">${t("Aktivitas", "Activity")}</div>${v.activity.length ? v.activity.slice(0, 10).map((a) => `<p>• ${esc(a.text)} · ${new Date(a.at).toLocaleDateString()}</p>`).join("") : emptyState("sleepy", t("Belum ada aktivitas.", "No activity yet."), true)}`;
 }
 
 const pushRecord = async (v: GroupView, c: Contribution) => {

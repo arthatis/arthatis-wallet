@@ -63,6 +63,16 @@ class Prefs(context: Context) : SecretStore {
         get() = sp.getBoolean("recoveryCreated", false)
         set(v) = sp.edit().putBoolean("recoveryCreated", v).apply()
 
+    /** Currencies the user added on top of the defaults, as ISO codes in the order added. */
+    var extraCurrencies: List<String>
+        get() = sp.getString("extraCurrencies", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("extraCurrencies", v.joinToString(",")).apply()
+
+    /** Address of the verified recovery email, kept on this phone (the server only reports that one exists). */
+    var recoveryEmail: String?
+        get() = sp.getString("recoveryEmail", null)
+        set(v) = sp.edit().putString("recoveryEmail", v?.trim()?.takeIf { it.isNotEmpty() }).apply()
+
     var lastExportAt: Long
         get() = sp.getLong("lastExportAt", 0)
         set(v) = sp.edit().putLong("lastExportAt", v).apply()
