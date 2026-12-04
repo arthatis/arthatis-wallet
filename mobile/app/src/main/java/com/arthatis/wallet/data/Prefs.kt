@@ -68,6 +68,18 @@ class Prefs(context: Context) : SecretStore {
         get() = sp.getString("extraCurrencies", "")!!.split(',').filter { it.isNotBlank() }
         set(v) = sp.edit().putString("extraCurrencies", v.joinToString(",")).apply()
 
+    /** English names of the added currencies, stored as `CODE=Name` pairs joined by `|`. */
+    var currencyNames: Map<String, String>
+        get() = sp.getString("currencyNames", "")!!.split('|').mapNotNull { part ->
+            val i = part.indexOf('='); if (i <= 0) null else part.substring(0, i) to part.substring(i + 1)
+        }.toMap()
+        set(v) = sp.edit().putString("currencyNames", v.entries.joinToString("|") { "${it.key}=${it.value}" }).apply()
+
+    /** Default currencies the user removed; they come back when added again. */
+    var hiddenCurrencies: List<String>
+        get() = sp.getString("hiddenCurrencies", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("hiddenCurrencies", v.joinToString(",")).apply()
+
     /** Address of the verified recovery email, kept on this phone (the server only reports that one exists). */
     var recoveryEmail: String?
         get() = sp.getString("recoveryEmail", null)

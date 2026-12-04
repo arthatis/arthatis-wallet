@@ -1,18 +1,20 @@
 ---
 import "../styles/app.css";
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const defaultTheme = process.env.PUBLIC_DEMO === "1" ? "light" : "system";
 ---
 <!doctype html>
-<html lang="id" data-theme="light">
+<html lang="id" data-theme="light" data-default-theme={defaultTheme}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Arthatis Wallet</title>
     <meta name="description" content="Arthatis Wallet Web — mirror dompet dari ponselmu. E2EE, open source." />
     <meta name="robots" content="noindex" />
-    <link rel="icon" href="/design/wave.png" />
+    <link rel="icon" href={`${base}design/wave.png`} />
     <script is:inline>
       (function () {
-        var c = localStorage.getItem("theme") || "system";
+        var c = localStorage.getItem("theme") || document.documentElement.dataset.defaultTheme || "system";
         var dark = c === "dark" || (c === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = dark ? "dark" : "light";
         document.documentElement.lang = localStorage.getItem("lang") === "en" ? "en" : "id";

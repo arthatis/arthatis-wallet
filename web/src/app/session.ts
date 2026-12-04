@@ -2,6 +2,8 @@ import { Api, API_BASE, ApiError } from "./api";
 import * as C from "./crypto";
 import { ENTITY, emptyLedger, type Ledger, type Budget, type Category, type Profile, type RateOverride, type Recurring, type Tx, type Wallet } from "./model";
 import { loadJson, loadSecret, saveJson, saveSecret, wipe } from "./storage";
+import { DEMO, DEMO_ME } from "./demo";
+import { demoLedger } from "./demo-data";
 
 interface Row { entity: string; id: string; json: string; updatedAt: number; deletedAt: number | null; dirty: boolean }
 interface Persisted { token: string; vaultId: string; deviceId: string; cursor: number; rows: Row[] }
@@ -33,6 +35,16 @@ class Session {
   private key = (e: string, id: string) => `${e}|${id}`;
 
   async restore(): Promise<boolean> {
+    if (DEMO) {
+      // Demo build only: sample data in memory, nothing read from or written to IndexedDB or the server.
+      const d = demoLedger();
+      this.token = "demo"; this.vaultId = DEMO_ME; this.deviceId = "demo"; this.vaultKey = new Uint8Array(32); this.rows.clear();
+      const sets: [string, { id: string; updatedAt: number; deletedAt: number | null }[]][] = [
+        [ENTITY.wallet, d.wallets], [ENTITY.category, d.categories], [ENTITY.tx, d.txs], [ENTITY.recurring, d.recurring], [ENTITY.budget, d.budgets], [ENTITY.setting, [d.profile]],
+      ];
+      for (const [entity, records] of sets) for (const r of records) this.stage(entity, r);
+      return true;
+    }
     const [p, vk] = await Promise.all([loadJson<Persisted>("session"), loadSecret("vaultKey")]);
     if (!p || !vk) return false;
     this.token = p.token; this.vaultId = p.vaultId; this.deviceId = p.deviceId; this.cursor = p.cursor; this.vaultKey = vk;
@@ -41,7 +53,7 @@ class Session {
   }
 
   async persist() {
-    if (!this.token) return;
+    if (DEMO || !this.token) return;
     await saveJson("session", { token: this.token, vaultId: this.vaultId, deviceId: this.deviceId, cursor: this.cursor, rows: [...this.rows.values()] } satisfies Persisted);
   }
 
@@ -75,17 +87,20 @@ class Session {
 
   /** Unlink: the browser forgets everything; the server copy is untouched. */
   async logout(remote = true) {
+    if (DEMO) return;
     if (remote && this.token) await this.api.call("POST", "/v1/session/logout").catch(() => {});
     this.token = null; this.vaultKey = null; this.rows.clear(); this.cursor = 0;
     await wipe(); emit();
   }
 
   async loadInfo() {
+    if (DEMO) { this.info = { isAdmin: false, active: true, activationRequired: false, activeUntil: null, payUrl: null }; return; }
     try { this.info = await this.api.call<VaultInfo>("GET", "/v1/vault"); this.blocked = this.info.active ? null : "payment_required"; emit(); } catch { /* offline */ }
   }
 
   // --- Sync ---------------------------------------------------------------------------------
   async sync(): Promise<boolean> {
+    if (DEMO) return this.linked;
     if (!this.linked) return false;
     const vk = this.vaultKey!;
     try {

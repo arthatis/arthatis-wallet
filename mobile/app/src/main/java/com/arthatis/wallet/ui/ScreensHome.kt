@@ -226,7 +226,10 @@ private fun WalletGrid(wallets: List<Wallet>, ledger: Ledger, vm: AppViewModel, 
 @Composable
 private fun SharedAsWallet(g: GroupSummary, vm: AppViewModel) {
     val meta = g.meta ?: return
-    WalletCard(meta.name, tr("Bareng · ${meta.currency}", "Shared · ${meta.currency}"), tr("${g.memberCount} anggota", "${g.memberCount} members"), "", iconFor("wallet"), shared = true) { vm.go(Route.BarengDetail(g.id)) }
+    // A shared wallet always shows how much it holds (contributions minus withdrawals); "—" only until the totals load.
+    val totals by vm.groupTotals.collectAsState()
+    val amount = totals[g.id]?.let { formatMinor(it, meta.currency) } ?: "—"
+    WalletCard(meta.name, tr("Bareng · ${meta.currency}", "Shared · ${meta.currency}"), tr("${g.memberCount} anggota", if (g.memberCount == 1) "1 member" else "${g.memberCount} members"), amount, iconFor("wallet"), shared = true) { vm.go(Route.BarengDetail(g.id)) }
 }
 
 /** Dompet tab: the full list (the design links "Lihat semua" here). */

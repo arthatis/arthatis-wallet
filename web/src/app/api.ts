@@ -1,3 +1,5 @@
+import { DEMO } from "./demo";
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string | null) { super(`HTTP ${status} ${code ?? ""}`); }
 }
@@ -8,6 +10,7 @@ export class Api {
   constructor(public base: string, private token: () => string | null) {}
 
   async call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, auth = true): Promise<T> {
+    if (DEMO) throw new ApiError(0, "demo"); // the demo never talks to a server
     const h: Record<string, string> = { accept: "application/json", ...headers };
     const t = this.token();
     if (auth && t) h.authorization = `Bearer ${t}`;

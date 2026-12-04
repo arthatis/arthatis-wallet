@@ -29,7 +29,8 @@ export interface Recurring extends Syncable {
 }
 export interface RateOverride extends Syncable { rate: string }
 export interface Budget extends Syncable { categoryId: string; monthlyMinor: number }
-export interface Profile extends Syncable { name: string; primaryCurrency: string }
+/** photo: base64 JPEG, 256 px square, no data: prefix. Missing or null = no photo. */
+export interface Profile extends Syncable { name: string; primaryCurrency: string; photo?: string | null }
 
 export const ENTITY = { wallet: "wallet", category: "category", tx: "transaction", recurring: "recurring", rate: "rate_override", setting: "setting", budget: "budget" } as const;
 

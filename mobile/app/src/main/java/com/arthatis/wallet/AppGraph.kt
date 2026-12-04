@@ -3,7 +3,7 @@ package com.arthatis.wallet
 import android.content.Context
 import com.arthatis.wallet.ai.ChatEngine
 import com.arthatis.wallet.bareng.Bareng
-import com.arthatis.wallet.bareng.MemberProfile
+import com.arthatis.wallet.bareng.ownMemberProfile
 import com.arthatis.wallet.data.Prefs
 import com.arthatis.wallet.data.RatesRepo
 import com.arthatis.wallet.data.Repository
@@ -18,7 +18,7 @@ class AppGraph(context: Context) {
     val repo = Repository(db.dao())
     val http = Http({ prefs.serverUrl }, { prefs.token })
     val vault = Vault(prefs, db.dao(), http)
-    val bareng = Bareng(prefs, db.dao(), http) { MemberProfile(repo.snapshot().profile?.name ?: "—") }
+    val bareng = Bareng(prefs, db.dao(), http) { ownMemberProfile(repo.snapshot().profile) }
     val rates = RatesRepo(prefs)
     val chat = ChatEngine(prefs, http)
     val emailDrafts = com.arthatis.wallet.email.EmailDraftStore(context)

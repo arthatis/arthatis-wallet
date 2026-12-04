@@ -8,8 +8,10 @@ import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIconName, categoryLabel, categ
 import { session } from "./session";
 import { categoryIcon, confirmDialog, dialog, download, emptyState, esc, field, icon, lang, select, t, toast } from "./ui";
 import { fetchRates } from "./rates";
+import { groupTile, type GroupRow } from "./bareng";
 
-export interface Ctx { ledger: Ledger; rates: Rates; currency: string; navigate: (page: string) => void; rerender: () => void }
+/** groups: shared wallets for the dashboard card; null while loading, undefined when not asked for. */
+export interface Ctx { ledger: Ledger; rates: Rates; currency: string; navigate: (page: string) => void; rerender: () => void; groups?: GroupRow[] | null }
 
 const KIND: Partial<Record<WalletKind, [string, string]>> = { biasa: ["Tunai", "Cash"], investasi: ["Investasi", "Investment"], kartu: ["Kartu kredit", "Credit card"] };
 const kindLabel = (k: WalletKind) => t(...(KIND[k] ?? KIND.biasa!));
@@ -69,7 +71,7 @@ function chartsBlock(c: Ctx): string {
   let running = total ?? 0; const trend: { label: string; v: number }[] = [];
   for (let i = months.length - 1; i >= 0; i--) { trend.unshift({ label: monthShort(months[i]![0]), v: running }); const x = flow(l, currency, rates, months[i]![0], months[i]![1]); running -= x.income - x.expense; }
   const prev = trend.at(-2)?.v ?? 0; const growth = prev ? (((trend.at(-1)?.v ?? 0) - prev) * 100) / prev : 0;
-  return `<div class="card"><div class="section-title">${t("Arus kas 6 bulan", "Cash flow, 6 months")}<span class="grow"></span><span class="legend"><span><i style="background:var(--primary)"></i>${t("Masuk", "Income")}</span><span><i style="background:var(--tertiary)"></i>${t("Keluar", "Expense")}</span></span></div>${barChart(bars, fmt)}</div>
+  return `<div class="card"><div class="section-title">${t("Arus kas 6 bulan", "Cash flow, 6 months")}<span class="grow"></span><span class="legend"><span><i style="background:var(--primary)"></i>${t("Masuk", "Income")}</span><span><i style="background:var(--tertiary)"></i>${t("Keluar", "Expense")}</span></span></div>${(bars.some((b) => b.a || b.b) ? barChart(bars, fmt) : emptyState("sleepy", t("Belum ada arus kas.", "No cash flow yet."), true))}</div>
   <div class="grid cols-2">${categoryCard(c, ms, me)}<div class="card"><div class="section-title">${t("Tren saldo", "Balance trend")}</div><p class="muted small">${t("Saldo", "Balance")} ${monthShort(ms)} ${esc(fmt(trend.at(-1)?.v ?? 0))} · ${growth >= 0 ? "+" : "−"}${Math.abs(growth).toFixed(1).replace(".", ",")}%</p>${lineChart(trend, fmt)}</div></div>
   ${budgetCard(c, ms, me)}`;
 }
@@ -81,18 +83,38 @@ export function dashboard(c: Ctx): string {
   const wallets = live(l.wallets); const fmt = (n: number) => formatMinor(n, currency);
   const inv = investmentTotal(l, currency, rates), debt = creditTotal(l, currency, rates), cash = cashTotal(l, currency, rates);
   const extras = inv || debt ? [cash !== null ? `${t("Kas", "Cash")} ${formatCompact(cash, currency)}` : "", inv ? `${t("Investasi", "Investments")} ${formatCompact(inv, currency)}` : "", debt ? `${t("Kartu kredit", "Credit cards")} ${formatCompact(debt, currency)}` : ""].filter(Boolean).join(" · ") : "";
-  return `
+  return `<div class="stack">
   <div class="grid cols-top">
-    <div class="hero"><div style="display:flex;justify-content:space-between"><span class="small">${t("Total saldo", "Total balance")}</span><span class="pill" style="background:var(--surfaceContainerLowest);color:var(--onSurface)"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span></div>
+    <div class="hero"><div style="display:flex;justify-content:space-between;align-items:center"><span class="small">${t("Total saldo", "Total balance")}</span><span class="pill" style="background:var(--surfaceContainerLowest);color:var(--onSurface)"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span></div>
       <div class="big">${total === null ? "—" : amt(fmt(total))}</div><span class="small">${t(`${wallets.length} dompet · dalam ${currency}`, `${wallets.length} wallets · in ${currency}`)}${extras ? `<br>${esc(extras)}` : ""}</span><hr>
       <div class="stats"><div><div class="small">${t("Masuk", "Income")}</div><div class="income">${amt(formatMinor(f.income, currency, "plus"))}</div></div><div><div class="small">${t("Keluar", "Expense")}</div><div class="expense">${amt(formatMinor(f.expense, currency, "minus"))}</div></div></div></div>
-    <div class="card"><div class="section-title">${t("Bareng", "Shared")}<span class="grow"></span><button class="link" data-act="go" data-page="bareng">${t("Buka", "Open")}</button></div><p class="muted">${t("Wallet bareng ada di menu Bareng. Kunci grup disalin dari HP.", "Shared wallets live in the Shared menu. Group keys are mirrored from your phone.")}</p></div>
+    ${sharedCard(c)}
   </div>
   ${chartsBlock(c)}
   <div class="section-title">${t("Dompet", "Wallets")}<span class="grow"></span><button class="link" data-act="go" data-page="wallets">${t("Lihat semua", "See all")}</button></div>
-  <div class="grid cols-3">${byBalance(wallets, l, currency, rates).slice(0, 3).map((w) => walletRow(w, l)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>
+  <div class="grid cols-3">${byBalance(wallets, l, currency, rates).slice(0, 3).map((w) => walletRow(w, l)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."), true)}</div>
   <div class="section-title">${t("Transaksi terbaru", "Recent transactions")}<span class="grow"></span><button class="link" data-act="go" data-page="transactions">${t("Lihat semua", "See all")}</button></div>
-  <div class="list">${live(l.txs).slice(0, 5).map((x) => txRow(x, l)).join("") || emptyState("sleepy", t("Belum ada transaksi.", "No transactions yet."))}</div>`;
+  <div class="list">${live(l.txs).slice(0, 5).map((x) => txRow(x, l)).join("") || emptyState("sleepy", t("Belum ada transaksi.", "No transactions yet."), true)}</div>
+  </div>`;
+}
+
+/** Dashboard card for shared wallets: the total in the main currency, then each wallet with its own amount (W02). */
+function sharedCard(c: Ctx): string {
+  const head = `<div class="section-title">${t("Bareng", "Shared")}<span class="grow"></span><button class="link" data-act="go" data-page="bareng">${t("Buka", "Open")}</button></div>`;
+  const groups = (c.groups ?? []).filter((g) => g.status === "active" && g.meta);
+  if (!groups.length) {
+    const note = c.groups === null || c.groups === undefined ? t("Memuat wallet bareng…", "Loading shared wallets…") : t("Belum ada wallet bareng. Buat dari HP, lalu undang teman atau keluarga.", "No shared wallets yet. Create one on your phone, then invite friends or family.");
+    return `<div class="card shared">${head}<p class="muted">${note}</p></div>`;
+  }
+  const inMain = (g: GroupRow) => (g.total === undefined ? null : c.rates.convert(g.total, g.meta!.currency, c.currency));
+  const known = groups.map(inMain);
+  const total = known.every((v) => v !== null) ? known.reduce((n, v) => n! + v!, 0)! : null;
+  const people = groups.reduce((n, g) => n + g.memberCount, 0);
+  const rows = groups.slice(0, 3).map((g) => {
+    const m = g.meta!; const own = g.total === undefined ? "—" : amt(formatMinor(g.total, m.currency));
+    return `<button class="row shared-row" data-act="open-group" data-id="${esc(g.id)}">${groupTile(m)}<span class="texts"><b>${esc(m.name)}</b><span class="muted small">${m.targetMinor ? `${t("Target", "Target")} ${esc(formatCompact(m.targetMinor, m.currency))}` : t("Tanpa target", "No target")}</span></span><span class="amount">${own}</span></button>`;
+  }).join("");
+  return `<div class="card shared">${head}<div class="shared-total">${total === null ? "—" : amt(formatMinor(total, c.currency))}</div><span class="muted small">${t(`${groups.length} wallet · ${people} anggota`, `${groups.length} wallets · ${people} members`)}</span><div class="list">${rows}</div></div>`;
 }
 
 const PALETTE = ["var(--primary)", "var(--tertiary)", "#8B5000", "#6750A4", "#B3261E", "#00696E"];
@@ -256,12 +278,11 @@ export async function transferDialog(c: Ctx) {
 export function wallets(c: Ctx): string {
   // Cash and investments first; credit cards (debt, not an asset) last.
   const ws = [...live(c.ledger.wallets)].sort((a, b) => Number(a.kind === "kartu") - Number(b.kind === "kartu"));
-  return `<div style="display:flex;gap:8px"><button class="btn" data-act="add-wallet">${icon("add")}${t("Tambah dompet", "Add wallet")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button></div>
-  <div class="grid cols-2">${ws.map((w) => `<div style="display:flex;gap:8px;align-items:center">${walletRow(w, c.ledger)}<button class="btn text danger sm" data-act="del-wallet" data-id="${w.id}" aria-label="${t("Hapus", "Delete")}">${icon("del")}</button></div>`).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>
-  <p class="muted small">${t("Mata uang dompet tidak bisa diubah setelah dibuat.", "A wallet's currency can't be changed after it's created.")}</p>`;
+  return `<div style="display:flex;gap:8px;margin-bottom:20px"><button class="btn" data-act="add-wallet">${icon("add")}${t("Tambah dompet", "Add wallet")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button></div>
+  <div class="grid cols-2">${ws.map((w) => walletRow(w, c.ledger)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>`;
 }
 
-function pickers(icon0: string, color0: string): string {
+export function pickers(icon0: string, color0: string): string {
   const icons = WALLET_ICONS.map((k) => `<label class="pick"><input type="radio" name="icon" value="${k}" ${k === icon0 ? "checked" : ""}><span>${icon(k === "wallet" ? "wallet" : "wi_" + k)}</span></label>`).join("");
   const colors = [["", t("Bawaan", "Default")] as [string, string], ...WALLET_COLORS.map((x) => [x, x] as [string, string])].map(([v, l]) => `<label class="swatch" title="${esc(l)}"><input type="radio" name="color" value="${v}" ${v === color0 ? "checked" : ""}><span style="${v ? `background:${v}` : ""}">${v ? "" : "A"}</span></label>`).join("");
   return `<div class="field"><label>${t("Ikon", "Icon")}</label><div class="picks">${icons}</div></div><div class="field"><label>${t("Warna", "Colour")}</label><div class="picks">${colors}</div></div>`;
@@ -276,7 +297,16 @@ export async function walletDialog(c: Ctx, existing?: Wallet) {
     ${!existing || existing.kind === "kartu" ? `${field("limit", t("Limit kartu (opsional, hanya kartu kredit)", "Card limit (optional, credit cards only)"), existing?.creditLimitMinor ? amountText(existing.creditLimitMinor, existing.currency) : "", { amount: existing?.currency ?? c.currency, hint: t("Hanya info sisa limit; tidak pernah dihitung sebagai saldo.", "Only for the remaining limit; never a balance.") })}
     ${field("due", t("Tanggal jatuh tempo (1–31, hanya kartu kredit)", "Due date (1–31, credit cards only)"), existing?.dueDay ? String(existing.dueDay) : "", { hint: t("Pengingat bayar muncul di HP H-3 dan pada harinya bila ada utang.", "The phone reminds you 3 days before and on the day while there is debt.") })}` : ""}
 `;
-  const f = await dialog(existing ? t("Ubah dompet", "Edit wallet") : t("Tambah dompet", "Add wallet"), body);
+  // Delete lives at the bottom of the edit form, not on the list. It closes this form and asks to confirm.
+  const mountDelete = existing ? (form: HTMLFormElement) => {
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "btn text danger";
+    del.innerHTML = `${icon("del")}${t("Hapus dompet", "Delete wallet")}`;
+    del.addEventListener("click", () => { (form.closest("dialog") as HTMLDialogElement | null)?.close(); void deleteWallet(c, existing); });
+    const wrap = document.createElement("div"); wrap.style.marginTop = "8px"; wrap.append(del);
+    form.querySelector(".actions")?.before(wrap);
+  } : undefined;
+  const f = await dialog(existing ? t("Ubah dompet", "Edit wallet") : t("Tambah dompet", "Add wallet"), body, undefined, false, mountDelete);
   if (!f) return;
   const currency = existing?.currency ?? String(f.get("currency"));
   const kind = existing ? existing.kind : (String(f.get("kind")) as WalletKind); const card = kind === "kartu";

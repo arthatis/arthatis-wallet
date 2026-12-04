@@ -29,7 +29,7 @@ export function donut(slices: Slice[], centerTop: string, centerBottom: string):
     offset += len; return el;
   }).join("");
   return `<svg class="chart" viewBox="0 0 160 160" role="img" width="160" height="160"><circle r="${r}" cx="80" cy="80" fill="none" stroke="var(--surfaceContainerHighest)" stroke-width="22"/>${arcs}
-    <text x="80" y="78" text-anchor="middle" style="font-size:11px">${esc(centerBottom)}</text><text x="80" y="96" text-anchor="middle" style="font-size:13px;font-weight:600;fill:var(--onSurface)">${esc(centerTop)}</text></svg>`;
+    <text x="80" y="78" text-anchor="middle" style="font-size:12px">${esc(centerBottom)}</text><text x="80" y="97" text-anchor="middle" style="font-size:${centerTop.length > 8 ? 10.5 : 13}px;font-weight:600;fill:var(--onSurface)">${esc(centerTop)}</text></svg>`;
 }
 
 /** Balance trend: a line with a soft area. */
@@ -42,7 +42,8 @@ export function lineChart(points: { label: string; v: number }[], fmt: (n: numbe
   const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - (v - lo) / span);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)} ${y(p.v)}`).join(" ");
   const area = `${line} L${x(points.length - 1)} ${H - pad.b} L${x(0)} ${H - pad.b} Z`;
-  const labels = points.map((p, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(p.label)}</text>`).join("");
+  // First and last labels hug their edge so they aren't clipped by the card.
+  const labels = points.map((p, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}">${esc(p.label)}</text>`).join("");
   const dots = points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="var(--primary)"><title>${esc(p.label)} ${esc(fmt(p.v))}</title></circle>`).join("");
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" width="100%"><path d="${area}" fill="var(--primary)" opacity=".12"/><path d="${line}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linejoin="round"/>${dots}${labels}</svg>`;
 }

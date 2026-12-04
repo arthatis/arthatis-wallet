@@ -14,8 +14,8 @@ import java.net.URL
 
 /** Daily rates straight from the phone to api.frankfurter.dev (v1). Nothing passes through our server. */
 class RatesRepo(private val prefs: Prefs) {
-    /** Defaults plus whatever the user added; every one of them gets a daily rate against IDR. */
-    private val foreign get() = (listOf("USD", "SGD", "MYR", "EUR") + prefs.extraCurrencies).distinct()
+    /** Defaults plus whatever the user added, minus removed ones; every one of them gets a daily rate against IDR. */
+    private val foreign get() = (listOf("USD", "SGD", "MYR", "EUR") + prefs.extraCurrencies).distinct().filter { it !in prefs.hiddenCurrencies }
 
     private fun cached(): Map<String, BigDecimal> =
         prefs.cachedRates.split(';').mapNotNull { part ->

@@ -1,5 +1,7 @@
 import type { CategoryIcon } from "./categories";
 // Tiny rendering helpers. No framework: pages return HTML strings, `on()` wires delegated events.
+/** A file under public/, honouring the build base (the demo build lives under /wallet/demo/). */
+export const asset = (path: string) => `${import.meta.env.BASE_URL.replace(/\/?$/, "/")}${path}`;
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export type Lang = "id" | "en";
@@ -7,12 +9,15 @@ export const lang = (): Lang => (localStorage.getItem("lang") === "en" ? "en" : 
 export const t = (id: string, en: string) => (lang() === "en" ? en : id);
 export const setLang = (l: Lang) => { localStorage.setItem("lang", l); document.documentElement.lang = l; };
 
+declare const __DEMO__: boolean | undefined;
+/** The demo build sits on the (light) landing page, so it starts light; the app itself follows the system. */
+const DEFAULT_THEME = typeof __DEMO__ !== "undefined" && __DEMO__ ? "light" : "system";
 export function applyTheme() {
-  const choice = localStorage.getItem("theme") ?? "system";
+  const choice = localStorage.getItem("theme") ?? DEFAULT_THEME;
   const dark = choice === "dark" || (choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
-export const theme = () => localStorage.getItem("theme") ?? "system";
+export const theme = () => localStorage.getItem("theme") ?? DEFAULT_THEME;
 export const setTheme = (v: string) => { localStorage.setItem("theme", v); applyTheme(); };
 
 const P: Record<string, string> = {
@@ -54,7 +59,7 @@ P.chev = "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z";
 export const icon = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] ?? P.cat}"/></svg>`;
 /** Empty list: Ollie in a pose with one line. `compact` for a small list inside a card. Full width inside a grid. */
 export const emptyState = (pose: "wave" | "happy-coin" | "thinking" | "sleepy" | "worried" | "mail", text: string, compact = false) =>
-  `<div class="empty${compact ? " compact" : ""}"><img src="/design/${pose}.png" alt=""><p class="muted">${esc(text)}</p></div>`;
+  `<div class="empty${compact ? " compact" : ""}"><img src="${asset(`design/${pose}.png`)}" alt=""><p class="muted">${esc(text)}</p></div>`;
 /** Drawing for a category icon name (categories.ts CATEGORY_ICONS). Same meanings as the phone's categoryIcon(). */
 const CATEGORY_GLYPH: Record<CategoryIcon, string> = {
   food: "food", shopping: "wi_shopping", bills: "bolt", transport: "wi_car", entertainment: "movie", home: "wi_home",

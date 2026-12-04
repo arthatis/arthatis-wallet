@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,23 @@ private fun roleLabel(role: String) = when (role) {
 @Composable
 private fun kindLabel(kind: String) = if (kind == "investasi") tr("Investasi", "Investment") else tr("Tabungan", "Savings")
 
+/** A group's icon: its own pick, or a default that matches its kind (savings or trending). */
+fun groupIconKey(meta: GroupMeta): String = meta.icon ?: if (meta.kind == "investasi") "trending" else "savings"
+
+/** Edit the look of a shared wallet: icon and colour, same pickers as a wallet. Managers only (the caller checks). */
+@Composable
+private fun GroupLookDialog(meta: GroupMeta, onSave: (String, String?) -> Unit, onDismiss: () -> Unit) {
+    var icon by remember { mutableStateOf(groupIconKey(meta)) }
+    var color by remember { mutableStateOf(meta.color) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Tampilan wallet", "Wallet look")) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { WalletStyleFields(icon, { icon = it }, color, { color = it }) } },
+        confirmButton = { androidx.compose.material3.TextButton({ onSave(icon, color) }) { Text(tr("Simpan", "Save")) } },
+        dismissButton = { androidx.compose.material3.TextButton(onDismiss) { Text(tr("Batal", "Cancel")) } },
+    )
+}
+
 @Composable
 private fun NeedsServer(vm: AppViewModel) {
     EmptyState(Pose.Thinking, tr("Bareng butuh server", "Shared wallets need a server"), tr("Wallet bareng disinkronkan lewat servermu (hosted atau VPS pribadi), terenkripsi E2EE. Hubungkan server dulu.", "Shared wallets sync through your server (hosted or your own VPS), E2EE. Connect a server first."),
@@ -77,6 +95,7 @@ fun BarengScreen(vm: AppViewModel) {
     val settings by vm.settings.collectAsState()
     val groups by vm.groups.collectAsState()
     val totals by vm.groupTotals.collectAsState()
+    val previews by vm.groupPreviews.collectAsState()
     LaunchedEffect(settings.connected) { vm.loadGroups() }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Wallet bareng", "Shared wallets"))
@@ -105,11 +124,17 @@ fun BarengScreen(vm: AppViewModel) {
                 } else {
                     val collected = totals[g.id] ?: 0L
                     val fraction = meta.targetMinor?.takeIf { it > 0 }?.let { collected.toFloat() / it } ?: 0f
+                    // Member faces (up to four, then "+N") stand in for the member count; until they load, the count is written out.
+                    val faces = previews[g.id]?.takeIf { it.isNotEmpty() }
+                    val targetDay = meta.targetDay?.let { tr("target ", "target ") + shortDateLong(dayOf(it)) }
+                    val footer = if (faces != null) targetDay.orEmpty()
+                        else listOfNotNull(tr("${g.memberCount} anggota", if (g.memberCount == 1) "1 member" else "${g.memberCount} members"), targetDay).joinToString(" · ")
                     SharedWalletCard(
                         meta.name, kindLabel(meta.kind), formatMinor(collected, meta.currency),
                         meta.targetMinor?.let { tr("dari ${formatMinor(it, meta.currency)}", "of ${formatMinor(it, meta.currency)}") } ?: tr("tanpa target", "no target"),
-                        fraction, emptyList(),
-                        listOfNotNull(tr("${g.memberCount} anggota", "${g.memberCount} members"), meta.targetDay?.let { tr("target ", "target ") + shortDateLong(dayOf(it)) }).joinToString(" · "),
+                        fraction, footer,
+                        iconFor(groupIconKey(meta)), meta.color?.let { hexColor(it) },
+                        members = faces,
                     ) { vm.go(Route.BarengDetail(g.id)) }
                 }
             }
@@ -129,13 +154,16 @@ fun BarengCreateScreen(vm: AppViewModel) {
     var currency by remember { mutableStateOf("IDR") }
     var target by remember { mutableStateOf("") }
     var date by remember { mutableStateOf<Long?>(null) }
+    var icon by remember { mutableStateOf("savings") }
+    var color by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Buat wallet bareng", "Create shared wallet"), onBack = { vm.back() })
         Page {
             AppTextField(name, { name = it }, tr("Nama wallet", "Wallet name"), supporting = tr("Contoh: Liburan Bali.", "Example: Bali trip."))
-            ChipRow { AppChip(tr("Tabungan", "Savings"), kind == "tabungan", { kind = "tabungan" }); AppChip(tr("Investasi", "Investment"), kind == "investasi", { kind = "investasi" }) }
+            ChipRow { AppChip(tr("Tabungan", "Savings"), kind == "tabungan", { kind = "tabungan"; if (icon == "trending") icon = "savings" }); AppChip(tr("Investasi", "Investment"), kind == "investasi", { kind = "investasi"; if (icon == "savings") icon = "trending" }) }
+            WalletStyleFields(icon, { icon = it }, color, { color = it })
             FieldLabel(tr("Mata uang", "Currency"))
             ChipRow { supportedCurrencies.forEach { c -> AppChip(c.code, currency == c.code, { currency = c.code }) } }
             AmountField(target, { target = it }, currency, tr("Target (opsional)", "Target (optional)"))
@@ -148,7 +176,7 @@ fun BarengCreateScreen(vm: AppViewModel) {
             AppButton(tr("Buat wallet", "Create wallet"), {
                 busy = true; failed = false
                 val targetMinor = evaluateExpression(target)?.let { runCatching { toMinor(it, currency) }.getOrNull() }
-                vm.createGroup(GroupMeta(name.trim(), kind, currency, targetMinor, if (targetMinor != null) date else null)) { id ->
+                vm.createGroup(GroupMeta(name.trim(), kind, currency, targetMinor, if (targetMinor != null) date else null, icon = icon, color = color)) { id ->
                     busy = false
                     if (id == null) failed = true else { vm.back(); vm.go(Route.BarengDetail(id)) }
                 }
@@ -194,6 +222,7 @@ fun BarengDetailScreen(vm: AppViewModel, id: String) {
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var confirmLeave by remember { mutableStateOf(false) }
+    var editLook by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         TopBar(v?.summary?.meta?.name ?: tr("Wallet bareng", "Shared wallet"), onBack = { vm.back() })
         Page {
@@ -207,11 +236,20 @@ fun BarengDetailScreen(vm: AppViewModel, id: String) {
             val writer = myRole != "viewer"
             AppCard(padding = 20.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GroupTile(iconFor(meta?.let { groupIconKey(it) } ?: "savings"), meta?.color?.let { hexColor(it) } ?: MaterialTheme.colorScheme.primary, 56.dp)
+                        Badge(kindLabel(meta?.kind ?: "tabungan"), container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                            if (manager && meta != null) androidx.compose.material3.IconButton(onClick = { editLook = true }) {
+                                androidx.compose.material3.Icon(Icons.Rounded.Edit, tr("Ubah tampilan", "Edit look"), tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
                     Text(formatMinor(collected, cur), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
                     if (target != null) {
                         Hint(tr("dari ${formatMinor(target, cur)}", "of ${formatMinor(target, cur)}"))
                         ProgressBar(collected.toFloat() / target)
-                        Hint(tr("${(collected * 100 / target).coerceIn(0, 999)}% terkumpul · ${v.summary.memberCount} anggota", "${(collected * 100 / target).coerceIn(0, 999)}% saved · ${v.summary.memberCount} members") + (meta.targetDay?.let { " · target " + shortDateLong(dayOf(it)) } ?: ""))
+                        Hint(tr("${(collected * 100 / target).coerceIn(0, 999)}% terkumpul · ${v.summary.memberCount} anggota", "${(collected * 100 / target).coerceIn(0, 999)}% saved · ${if (v.summary.memberCount == 1) "1 member" else "${v.summary.memberCount} members"}") + (meta.targetDay?.let { " · target " + shortDateLong(dayOf(it)) } ?: ""))
                     } else Hint(tr("${v.summary.memberCount} anggota · tanpa target", "${v.summary.memberCount} members · no target"))
                 }
             }
@@ -220,15 +258,31 @@ fun BarengDetailScreen(vm: AppViewModel, id: String) {
                 AppButton(tr("Tarik dana", "Withdraw"), { sheet = "out" }, Modifier.weight(1f), style = BtnStyle.Tonal, size = BtnSize.S)
             }
             SectionTitle(tr("Anggota", "Members"), if (manager) tr("Undang", "Invite") else null, { vm.go(Route.Invite(id)) })
-            v.members.filter { it.status == "active" }.forEach { m ->
-                MemberRow(m.name + if (m.vaultId == me) tr(" (kamu)", " (you)") else "", listOfNotNull(roleLabel(m.role), m.city).joinToString(" · "), roleLabel(m.role),
-                    onClick = if (manager && m.role != "owner" && m.vaultId != me) ({ manage = m }) else null)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                v.members.filter { it.status == "active" }.forEach { m ->
+                    // The role is the chip on the right; the line under the name only carries the city, so the role isn't said twice.
+                    MemberRow(m.name + if (m.vaultId == me) tr(" (kamu)", " (you)") else "", m.city.orEmpty(), roleLabel(m.role), photo = m.photo,
+                        onClick = if (manager && m.role != "owner" && m.vaultId != me) ({ manage = m }) else null)
+                }
             }
+            // A join request shows who asked (avatar, name, city) and the approve/reject actions for managers.
             v.members.filter { it.status == "pending" }.forEach { m ->
-                AppCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) { Text(tr("Permintaan bergabung", "Join request"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface); Hint(tr("Menunggu persetujuan", "Awaiting approval")) }
-                        if (manager) { AppButton(tr("Setujui", "Approve"), { vm.approveMember(v, m) }, size = BtnSize.XS); AppButton(tr("Tolak", "Reject"), { vm.removeMember(v, m) }, style = BtnStyle.Text, size = BtnSize.XS) }
+                AppCard(padding = 0.dp) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(m.name, 40.dp, photo = m.photo)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(m.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Hint(listOfNotNull(tr("Menunggu persetujuan", "Awaiting approval"), m.city).joinToString(" · "))
+                            }
+                        }
+                        if (manager) {
+                            // Actions sit on their own line, so the name and city have the full width.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                AppButton(tr("Tolak", "Reject"), { vm.removeMember(v, m) }, style = BtnStyle.Text, size = BtnSize.S)
+                                AppButton(tr("Setujui", "Approve"), { vm.approveMember(v, m) }, size = BtnSize.S)
+                            }
+                        }
                     }
                 }
             }
@@ -290,6 +344,7 @@ fun BarengDetailScreen(vm: AppViewModel, id: String) {
                     dismissButton = { androidx.compose.material3.TextButton({ manage = null }) { Text(tr("Tutup", "Close")) } },
                 )
             }
+            if (editLook && meta != null) GroupLookDialog(meta, { icon, color -> vm.updateGroupLook(v, icon, color); editLook = false }) { editLook = false }
             if (confirmLeave) ConfirmDialog(tr("Keluar dari wallet?", "Leave this wallet?"), tr("Kamu tidak akan lagi melihat wallet ini.", "You will no longer see this wallet."), tr("Keluar", "Leave"), { confirmLeave = false }) { confirmLeave = false; vm.leaveGroup(id) }
         }
     }
@@ -326,7 +381,7 @@ fun InviteScreen(vm: AppViewModel, id: String) {
             invite?.let { inv ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { QrCode(inv.link) }
                 AppCard { Text(inv.link, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface) }
-                Hint(tr("Berlaku 7 hari · maks ${inv.maxUses} anggota", "Valid 7 days · max ${inv.maxUses} members"))
+                Hint(tr("Berlaku 7 hari · maks ${inv.maxUses} anggota", if (inv.maxUses == 1) "Valid 7 days · max 1 member" else "Valid 7 days · max ${inv.maxUses} members"))
             }
             if (failed) Text(tr("Tidak bisa membuat undangan. Periksa koneksi server.", "Couldn't create the invite. Check the server connection."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             FieldLabel(tr("Peran anggota baru", "New member role"))
