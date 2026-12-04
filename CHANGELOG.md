@@ -2,6 +2,18 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.1.1] — pre-release
+
+- **One device key, one vault.** A device that registers again with a key the server already knows gets `409 already_registered` instead of a second, empty vault. The app no longer re-registers while it is connected, and double taps during onboarding can't create two vaults.
+- **Verified recovery email is shown** in Security. The address is stored on the phone only; the server knows just that an email is set.
+- **Currencies have their own page.** Settings → Currencies lists the currencies in use and can add more from the Frankfurter rate list. The defaults (IDR, USD, SGD, MYR, EUR) are unchanged.
+- **Wallet colors are solid tiles** with a white icon, so they read the same in light and dark mode.
+- **Security no longer names the encryption algorithms** in the app or the login page.
+- **Categories collapse.** Each category is a card that opens to show its sub-categories.
+- **Layout fixes.** The keyboard no longer hides the opening balance on Add wallet or the note on Transfer. Selected chips use the primary color. Amounts and "Otomatis · API" hints align to the right edge.
+- **Web empty states** use the Ollie mascot, and the web controls are smaller, closer to shadcn/ui sizes, with restyled date inputs and switches.
+- **Docker:** `/data` is owned by the `node` user, so a fresh volume is writable. Before this, a new container crash-looped with `unable to open database file`.
+
 ## [0.1.0] — pre-release
 
 - **Categories and sub-categories.** Each category can have optional sub-categories (`Belanja → Fashion`). A category is required when recording; a sub-category is optional. Sub-categories inherit the parent's color and have no icon of their own.
