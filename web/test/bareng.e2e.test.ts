@@ -36,7 +36,7 @@ describe.runIf(runnable)("web shared wallets ↔ backend", () => {
     const C = await import("../src/app/crypto");
     const G = await import("../src/app/groupcrypto");
     const { session } = await import("../src/app/session");
-    const { loadGroup, listGroups, approveMember, vote } = await import("../src/app/bareng");
+    const { loadGroup, listGroups, approveMember, vote, writeGroupMeta, publishProfile } = await import("../src/app/bareng");
     session.api.base = base;
 
     // The owner's phone: a vault with device keys, and a group sealed to those keys.
@@ -98,5 +98,15 @@ describe.runIf(runnable)("web shared wallets ↔ backend", () => {
     view = await loadGroup(gid);
     expect(view.approvals[0]!.approvals).toBe(1);
     expect(view.activity.length).toBeGreaterThan(0);
+
+    // The browser sets the group's icon and colour (other meta kept), then sends its own name and photo to the group.
+    const meta2 = await writeGroupMeta(view, { icon: "car", color: "#D81B60" });
+    expect(meta2).toMatchObject({ name: "Liburan Bali", targetMinor: 12_000_000, icon: "car", color: "#D81B60" });
+    view = await loadGroup(gid);
+    expect(view.row.meta).toMatchObject({ name: "Liburan Bali", icon: "car", color: "#D81B60" });
+    const photo = C.b64(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])); // stand-in bytes: the server never decodes a photo
+    expect(await publishProfile("Sinta", photo)).toBe(1);
+    view = await loadGroup(gid);
+    expect(view.members.find((m) => m.vaultId === phone.vaultId)).toMatchObject({ name: "Sinta", photo });
   }, 30_000);
 });

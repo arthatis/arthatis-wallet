@@ -9,9 +9,11 @@ import com.arthatis.wallet.bareng.Bareng
 import com.arthatis.wallet.bareng.Activity
 import com.arthatis.wallet.bareng.Contribution
 import com.arthatis.wallet.bareng.GroupMeta
+import com.arthatis.wallet.bareng.MemberPreview
 import com.arthatis.wallet.bareng.GroupSummary
 import com.arthatis.wallet.bareng.JoinResult
 import com.arthatis.wallet.bareng.Member
+import com.arthatis.wallet.bareng.ownMemberProfile
 import com.arthatis.wallet.core.ArchiveData
 import com.arthatis.wallet.core.ArchiveResult
 import com.arthatis.wallet.core.ChatDraft
@@ -27,7 +29,7 @@ import com.arthatis.wallet.core.crypto.Crypto
 import com.arthatis.wallet.core.decodeArchive
 import com.arthatis.wallet.core.encodeArchive
 import com.arthatis.wallet.core.pairFor
-import com.arthatis.wallet.core.registerAddedCurrencies
+import com.arthatis.wallet.core.registerCurrencies
 import com.arthatis.wallet.core.supportedCurrencies
 import kotlinx.coroutines.sync.withLock
 import com.arthatis.wallet.core.planMerge
@@ -145,7 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(tab: Tab) { _tab.value = tab; _stack.update { it.takeWhile { r -> r != Route.Main } + Route.Main } }
 
     init {
-        registerAddedCurrencies(prefs.extraCurrencies)
+        applyCurrencySettings()
         viewModelScope.launch {
             vault.ensureKeys()
             repo.ensureDefaults()
@@ -302,6 +304,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val current = ledger.value.profile ?: Profile(name = name, primaryCurrency = "IDR", updatedAt = 0)
             repo.saveProfile(current.copy(name = name)); runSync()
+            publishProfile()
+        }
+    }
+
+    /** Saves a new profile photo (base64 JPEG, already cropped and scaled) or removes it when [photo] is null. */
+    fun setPhoto(photo: String?) {
+        viewModelScope.launch {
+            val current = ledger.value.profile ?: Profile(name = myName(), primaryCurrency = "IDR", updatedAt = 0)
+            repo.saveProfile(current.copy(photo = photo)); runSync()
+            publishProfile()
+        }
+    }
+
+    /** Sends this member's name and photo to every group they're active in, so others see the change without a rejoin. */
+    fun publishProfile() {
+        if (!vault.connected) return
+        // Fetch the list fresh: the screen may not have been opened since launch, so the cached list can be empty.
+        viewModelScope.launch { runCatching { bareng.publishProfile(bareng.list(), ownMemberProfile(ledger.value.profile)) } }
+    }
+
+    /** Icon and colour of a shared wallet. Managers only; the server refuses anyone else. */
+    fun updateGroupLook(group: GroupView, icon: String?, color: String?) {
+        val meta = group.summary.meta ?: return
+        viewModelScope.launch {
+            runCatching { bareng.updateLook(group.summary.id, group.summary.epoch, meta, icon, color) }
+                .onFailure { say(t("Tidak bisa menyimpan tampilan grup.", "Couldn't save the group look.")) }
+            loadGroup(group.summary.id); loadGroups()
         }
     }
 
@@ -319,14 +348,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Every currency the rates API publishes, for the "Tambah mata uang" list. Null when offline. */
     suspend fun availableCurrencies(): Map<String, String>? = graph.rates.availableCurrencies()
 
-    /** Adds a currency from the API list. It gets a daily rate and can be picked like the defaults. */
-    fun addCurrency(code: String) {
+    /** Pushes the saved currency list (added, removed defaults) into the core formatter. */
+    fun applyCurrencySettings() {
+        registerCurrencies(prefs.extraCurrencies.map { it to (prefs.currencyNames[it] ?: it) }, prefs.hiddenCurrencies)
+    }
+
+    /**
+     * Adds a currency from the API list. A removed default comes back as it was; anything else is stored with its name.
+     * It gets a daily rate and can be picked like the defaults.
+     */
+    fun addCurrency(code: String, name: String) {
         val up = code.trim().uppercase()
         if (up.isEmpty() || supportedCurrencies.any { it.code == up }) return
-        prefs.extraCurrencies = prefs.extraCurrencies + up
-        registerAddedCurrencies(prefs.extraCurrencies)
+        if (up in prefs.hiddenCurrencies) {
+            prefs.hiddenCurrencies = prefs.hiddenCurrencies - up
+        } else {
+            prefs.extraCurrencies = prefs.extraCurrencies + up
+            prefs.currencyNames = prefs.currencyNames + (up to name)
+        }
+        applyCurrencySettings()
         viewModelScope.launch { graph.rates.refresh(); rateTick.update { it + 1 }; reloadSettings() }
         say(t("$up ditambahkan.", "$up added."))
+    }
+
+    /**
+     * Removes a currency from the list. Refused for the main currency and while any wallet still uses it, so no
+     * balance is left without a currency. Defaults are hidden (added back later); added ones are forgotten.
+     */
+    fun removeCurrency(code: String) {
+        val primary = ledger.value.profile?.primaryCurrency ?: "IDR"
+        val inUse = ledger.value.wallets.any { it.currency == code }
+        when {
+            code == "IDR" -> say(t("Rupiah tidak bisa dihapus.", "Rupiah can't be removed."))
+            code == primary -> say(t("Ubah mata uang utama dulu sebelum menghapus $code.", "Change the main currency before removing $code."))
+            inUse -> say(t("Masih ada dompet dalam $code. Pindahkan atau hapus dompetnya dulu.", "Wallets still use $code. Move or delete them first."))
+            else -> {
+                if (code in prefs.extraCurrencies) {
+                    prefs.extraCurrencies = prefs.extraCurrencies - code
+                    prefs.currencyNames = prefs.currencyNames - code
+                } else {
+                    prefs.hiddenCurrencies = prefs.hiddenCurrencies + code
+                }
+                applyCurrencySettings()
+                rateTick.update { it + 1 }
+                say(t("$code dihapus.", "$code removed."))
+            }
+        }
     }
 
     fun refreshRates() { viewModelScope.launch { val ok = graph.rates.refresh(); rateTick.update { it + 1 }; if (!ok) say(t("Kurs tidak bisa diperbarui. Memakai kurs terakhir.", "Couldn't update rates. Using the last known rates.")) } }
@@ -590,6 +657,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val groups: StateFlow<List<GroupSummary>> = _groups
     private val _groupTotals = MutableStateFlow<Map<String, Long>>(emptyMap())
     val groupTotals: StateFlow<Map<String, Long>> = _groupTotals
+    // Member faces for the list cards, filled after the list shows. A null entry = not loaded, so the card shows the count.
+    private val _groupPreviews = MutableStateFlow<Map<String, List<MemberPreview>?>>(emptyMap())
+    val groupPreviews: StateFlow<Map<String, List<MemberPreview>?>> = _groupPreviews
     private val _groupsLoading = MutableStateFlow(false)
     val groupsLoading: StateFlow<Boolean> = _groupsLoading
 
@@ -599,6 +669,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _groupsLoading.value = true
             runCatching { bareng.list() }.onSuccess { list ->
                 _groups.value = list
+                launch { _groupPreviews.value = bareng.previews(list) }
                 list.filter { it.status == "active" }.forEach { runCatching { bareng.syncGroup(it) } }
                 _groupTotals.value = list.filter { it.status == "active" }.associate { g ->
                     g.id to bareng.contributions(g.id).first().sumOf { if (it.kind == "withdrawal") -it.amountMinor else it.amountMinor }
@@ -636,10 +707,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun myName() = ledger.value.profile?.name ?: "—"
+    private fun myPhoto() = ledger.value.profile?.photo
 
     fun createGroup(meta: GroupMeta, onDone: (String?) -> Unit) {
         viewModelScope.launch {
-            val id = runCatching { bareng.create(meta, myName(), null) }.getOrNull()
+            val id = runCatching { bareng.create(meta, myName(), null, myPhoto()) }.getOrNull()
             loadGroups(); onDone(id)
         }
     }
@@ -669,7 +741,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun joinGroup(link: String): JoinResult = runCatching { bareng.join(link, myName(), null) }.getOrDefault(JoinResult.Invalid)
+    suspend fun joinGroup(link: String): JoinResult = runCatching { bareng.join(link, myName(), null, myPhoto()) }.getOrDefault(JoinResult.Invalid)
 
     fun approveMember(group: GroupView, member: Member) {
         viewModelScope.launch { runCatching { bareng.approveMember(group.summary.id, group.summary.epoch, member, null) }; loadGroup(group.summary.id) }

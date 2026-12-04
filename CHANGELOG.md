@@ -2,6 +2,17 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.2.0] — pre-release
+
+- **Profile photo.** One photo per person (256 px, cropped square), picked from the system photo picker on the phone or a file on the web. It shows on your profile and as your face in every shared wallet you're in. Tap the photo to zoom; the camera badge changes it.
+- **Shared wallets look like their own thing.** Each one has an icon and a color (owner or admin can change them, on phone and web). Cards show a colored tile and up to four member faces, then "+N".
+- **Join requests** show the person's avatar, name and city, with Approve and Reject on the phone (Approve on the web).
+- **Shared wallets always show their amount** (contributions minus withdrawals): on the phone's Home and Transactions → Together, and on the web's Shared list. The web dashboard's Shared card now lists each shared wallet with its amount and the total in your main currency, instead of a short note.
+- **Currencies page:** each currency shows its name (e.g. "US Dollar"), and default currencies you don't use can be removed (adding them again brings them back).
+- **Delete buttons** have a tinted background so they read as buttons.
+- **Web fixes:** the lock icon on Security no longer fills the whole card; switches have a centered thumb; the Chat AI send icon is readable on its green button; web session times follow the app language; the "Synced" pill on the dashboard no longer stretches.
+- **Web demo build.** `npm run build:demo` (in `web/`) builds the web app with made-up sample data, view only, with no server, no IndexedDB and no network calls. Actions that would change data show a "demo mode" toast. It is meant to be embedded on a landing page (`WEB_BASE` sets the base path, default `/wallet/demo/`). A normal build contains none of the demo code or data.
+
 ## [0.1.1] — pre-release
 
 - **One device key, one vault.** A device that registers again with a key the server already knows gets `409 already_registered` instead of a second, empty vault. The app no longer re-registers while it is connected, and double taps during onboarding can't create two vaults.

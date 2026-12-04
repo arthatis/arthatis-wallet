@@ -1,6 +1,7 @@
 import { buildReport, printReport } from "./report";
 import { aiSettings, loadApiKey, reply, saveAiSettings, saveApiKey } from "./ai";
-import { approveMember, contribute, createInvite, groupDetailPage, groupsPage, listGroups, loadGroup, vote, type GroupRow, type GroupView } from "./bareng";
+import { approveMember, contribute, createInvite, editGroupAppearance, groupDetailPage, groupsPage, listGroups, loadGroup, loadPreviews, publishProfile, vote, type GroupRow, type GroupView } from "./bareng";
+import { avatar, avatarDialog } from "./avatar";
 import { ENTITY, CURRENCIES, buildTransfer, evaluate, formatMinor, groupAmount, newId, pairKey } from "./model";
 import * as A from "./admin";
 import * as P from "./pages";
@@ -8,7 +9,8 @@ import { buildRates, cachedRates, fetchRates } from "./rates";
 import { session, onChange, type LinkState } from "./session";
 import QRCode from "qrcode";
 import pkg from "../../package.json";
-import { bindAmountInputs, fitAmounts, $, applyTheme, confirmDialog, dialog, esc, field, icon, lang, select, setLang, setTheme, t, theme, toast } from "./ui";
+import { DEMO, demoGroupRows, installDemoGuard } from "./demo";
+import { asset, bindAmountInputs, fitAmounts, $, applyTheme, confirmDialog, dialog, esc, field, icon, lang, select, setLang, setTheme, t, theme, toast } from "./ui";
 
 type Page = "dashboard" | "transactions" | "wallets" | "bareng" | "reports" | "ai" | "data" | "settings" | "security" | "admin" | "currencies";
 const NAV: [Page, string, string, string][] = [
@@ -42,7 +44,7 @@ root.addEventListener("click", (e) => {
 
 const ctx = (): P.Ctx => {
   const ledger = session.ledger();
-  return { ledger, rates: buildRates(apiRates, ledger.overrides), currency: ledger.profile?.primaryCurrency ?? "IDR", navigate: go, rerender: render };
+  return { ledger, rates: buildRates(apiRates, ledger.overrides), currency: ledger.profile?.primaryCurrency ?? "IDR", navigate: go, rerender: render, groups: groupsError ? [] : groups };
 };
 
 function go(p: string) {
@@ -50,7 +52,7 @@ function go(p: string) {
   if (p === "security") void loadSessions().then(render);
   if (p === "admin") void refreshAdmin();
   render();
-  if (p === "bareng") void refreshGroups();
+  if (p === "bareng" || p === "dashboard") void refreshGroups();
 }
 
 bindAmountInputs(groupAmount);
@@ -58,7 +60,7 @@ bindAmountInputs(groupAmount);
 // --- Login (W03) --------------------------------------------------------------------------------
 async function renderLogin() {
   applyTheme();
-  root.innerHTML = `<div class="login"><div class="left"><img src="/design/wave.png" alt="Ollie"><h1>Arthatis Web</h1><p>${t("Mirror penuh dari ponselmu. Bisa lihat, tambah, ubah, dan hapus — sama seperti di aplikasi.", "A full mirror of your phone. View, add, edit and delete — just like in the app.")}</p><ul><li>✓ ${t("CRUD penuh di browser", "Full CRUD in the browser")}</li><li>✓ ${t("Wallet bareng & anggota", "Shared wallets & members")}</li><li>✓ ${t("E2EE: server tidak bisa membaca", "E2EE: the server can't read it")}</li><li>✓ ${t("Cabut sesi kapan saja", "Revoke sessions any time")}</li></ul></div>
+  root.innerHTML = `<div class="login"><div class="left"><img src="${asset("design/wave.png")}" alt="Ollie"><h1>Arthatis Web</h1><p>${t("Mirror penuh dari ponselmu. Bisa lihat, tambah, ubah, dan hapus — sama seperti di aplikasi.", "A full mirror of your phone. View, add, edit and delete — just like in the app.")}</p><ul><li>✓ ${t("CRUD penuh di browser", "Full CRUD in the browser")}</li><li>✓ ${t("Wallet bareng & anggota", "Shared wallets & members")}</li><li>✓ ${t("E2EE: server tidak bisa membaca", "E2EE: the server can't read it")}</li><li>✓ ${t("Cabut sesi kapan saja", "Revoke sessions any time")}</li></ul></div>
     <div class="right"><div class="panel"><h1 style="font-size:28px">${t("Masuk dengan QR", "Sign in with QR")}</h1><p class="muted">${t("Buka Arthatis di ponsel, lalu pilih Pengaturan › Keamanan › Tambah sesi web.", "Open Arthatis on your phone, then Settings › Security › Add web session.")}</p><canvas id="qr" class="qr" width="240" height="240"></canvas><div id="login-status" class="muted"></div><div class="code" id="code"></div><p class="muted small">${t("Setujui hanya jika kamu membuka halaman ini.", "Approve only if you opened this page.")}</p><p class="muted small">${t("Belum punya aplikasi? Unduh gratis untuk Android.", "No app yet? Download it free for Android.")}</p></div></div></div>`;
   const status = $("#login-status")!;
   try {
@@ -104,8 +106,8 @@ function render() {
   if (!session.linked) return;
   const c = ctx();
   const active = page === "security" || page === "currencies" ? "settings" : page;
-  root.innerHTML = `<div class="shell"><aside class="sidebar" aria-label="Menu"><div class="logo"><img src="/design/wave.png" alt="">Arthatis</div>${navItems().map(([id, a, b, ic]) => `<button class="nav" data-act="go" data-page="${id}" ${active === id ? 'aria-current="page"' : ""}>${icon(ic)}<span>${t(a, b)}</span></button>`).join("")}<span class="spacer"></span><div class="side-footer"><b class="small">${t("E2EE aktif", "E2EE on")}</b><span class="muted small">${t(`${sessionCount} sesi web · v${pkg.version}`, `${sessionCount} web sessions · v${pkg.version}`)}</span></div></aside>
-    <div class="main"><header class="topbar"><h1>${esc(titleOf(page))}</h1><span class="pill ${session.online ? "" : "warn"}"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span><button class="btn outlined sm" data-act="logout">${icon("logout")}${t("Putuskan", "Unlink")}</button></header><main class="content" id="page">${blockedBanner()}${pageBody(c)}</main></div></div>`;
+  root.innerHTML = `<div class="shell"><aside class="sidebar" aria-label="Menu"><div class="logo"><img src="${asset("design/wave.png")}" alt="">Arthatis</div>${navItems().map(([id, a, b, ic]) => `<button class="nav" data-act="go" data-page="${id}" ${active === id ? 'aria-current="page"' : ""}>${icon(ic)}<span>${t(a, b)}</span></button>`).join("")}<span class="spacer"></span><div class="side-footer"><b class="small">${t("E2EE aktif", "E2EE on")}</b><span class="muted small">${DEMO ? t(`Demo · v${pkg.version}`, `Demo · v${pkg.version}`) : t(`${sessionCount} sesi web · v${pkg.version}`, `${sessionCount} web sessions · v${pkg.version}`)}</span></div></aside>
+    <div class="main"><header class="topbar"><h1>${esc(titleOf(page))}</h1><span class="pill ${session.online ? "" : "warn"}"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span>${DEMO ? `<span class="pill demo">${t("Mode demo · data contoh", "Demo · sample data")}</span>` : `<button class="btn outlined sm" data-act="logout">${icon("logout")}${t("Putuskan", "Unlink")}</button>`}</header><main class="content" id="page">${blockedBanner()}${pageBody(c)}</main></div></div>`;
   wire(c);
   fitAmounts();
 }
@@ -135,7 +137,14 @@ async function refreshAdmin() {
 async function refreshGroups() {
   groupsError = false;
   try { groups = await listGroups(); } catch { groupsError = true; }
-  if (page === "bareng" && !openGroup) render();
+  const showing = () => (page === "bareng" && !openGroup) || page === "dashboard";
+  if (showing()) render();
+  // The list shows first; member faces and totals fill in on the cards when they arrive.
+  if (groups) {
+    const loaded = groups;
+    await loadPreviews(loaded);
+    if (showing() && groups === loaded) render();
+  }
 }
 async function openGroupById(id: string) {
   try { openGroup = await loadGroup(id); } catch { toast(t("Gagal memuat.", "Couldn't load.")); }
@@ -160,7 +169,7 @@ function aiPage(c: P.Ctx): string {
 const rateToIdr = (c: P.Ctx, a: string) => { const r = c.rates.effective(a, "IDR"); return r ? `Rp${new Intl.NumberFormat("id-ID").format(r)}` : "—"; };
 
 function settingsPage(c: P.Ctx): string {
-  return `<div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">${t("Profil", "Profile")}</div>${field("name", t("Nama", "Name"), c.ledger.profile?.name ?? "")}<button class="btn tonal" data-act="save-name" style="width:fit-content">${t("Simpan nama", "Save name")}</button>
+  return `<div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">${t("Profil", "Profile")}</div><div class="profile-head">${avatar(c.ledger.profile?.name ?? "—", c.ledger.profile?.photo, "lg")}<div class="profile-head-text"><b>${esc(c.ledger.profile?.name ?? "—")}</b><button class="btn tonal sm" data-act="edit-photo">${c.ledger.profile?.photo ? t("Ganti foto", "Change photo") : t("Tambah foto", "Add photo")}</button></div></div>${field("name", t("Nama", "Name"), c.ledger.profile?.name ?? "")}<button class="btn tonal" data-act="save-name" style="width:fit-content">${t("Simpan nama", "Save name")}</button>
     <div class="section-title">${t("Tema & bahasa", "Theme & language")}</div><div class="chips">${["light", "dark", "system"].map((v) => `<button class="chip" data-act="theme" data-v="${v}" aria-pressed="${theme() === v}">${v === "light" ? t("Terang", "Light") : v === "dark" ? t("Gelap", "Dark") : t("Sistem", "System")}</button>`).join("")}</div><div class="chips"><button class="chip" data-act="lang" data-v="id" aria-pressed="${lang() === "id"}">Indonesia</button><button class="chip" data-act="lang" data-v="en" aria-pressed="${lang() === "en"}">English</button></div>
     <button class="btn outlined" data-act="go" data-page="security" style="width:fit-content">${icon("lock")}${t("Keamanan & enkripsi", "Security & encryption")}</button></div>
   <div class="card"><div class="section-title">${t("Mata uang & kurs", "Currency & rates")}</div><button class="row" data-act="go" data-page="currencies"><span class="texts"><b>${esc(c.currency)}</b><span class="muted small">${t("Mata uang utama dan kurs ke IDR", "Main currency and rates to IDR")}</span></span><span class="chev-side">${icon("chev")}</span></button><p class="muted small">Arthatis Wallet v${pkg.version}</p></div></div>
@@ -176,13 +185,18 @@ function currenciesPage(c: P.Ctx): string {
 }
 
 function securityPage(): string {
-  const gk = session.groupKeys();
+  const gk = DEMO ? new Map(demoGroupRows().map((g) => [g.id, null])) : session.groupKeys();
   return `<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p></div>
-  <div class="section-title">${t("Sesi web aktif", "Active web sessions")}</div><div class="list">${sessionsList.map((s) => `<div class="row"><span class="texts"><b>${esc(s.label)}${s.id === session.deviceId ? ` · ${t("sesi ini", "this session")}` : ""}</b><span class="muted small">${new Date(s.lastSeenAt).toLocaleString()}</span></span><button class="btn text sm danger" data-act="revoke" data-id="${s.id}">${t("Cabut", "Revoke")}</button></div>`).join("") || `<p class="muted">—</p>`}</div><button class="btn outlined" style="width:fit-content" data-act="revoke-all">${t("Cabut semua sesi web", "Revoke all web sessions")}</button>
+  <div class="section-title">${t("Sesi web aktif", "Active web sessions")}</div><div class="list">${sessionsList.map((s) => `<div class="row"><span class="texts"><b>${esc(s.label)}${s.id === session.deviceId ? ` · ${t("sesi ini", "this session")}` : ""}</b><span class="muted small">${new Date(s.lastSeenAt).toLocaleString(lang() === "en" ? "en-GB" : "id-ID", { dateStyle: "medium", timeStyle: "short" })}</span></span><button class="btn text sm danger" data-act="revoke" data-id="${s.id}">${t("Cabut", "Revoke")}</button></div>`).join("") || `<p class="muted">—</p>`}</div><button class="btn outlined" style="width:fit-content" data-act="revoke-all">${t("Cabut semua sesi web", "Revoke all web sessions")}</button>
   <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>`;
 }
 
 async function loadSessions() {
+  if (DEMO) {
+    // Sample sessions: this browser and one more, so the page shows what the list looks like.
+    sessionsList = [{ id: session.deviceId, label: "Chrome · Windows", lastSeenAt: Date.now() }, { id: "demo-2", label: "Firefox · Mac", lastSeenAt: Date.now() - 2 * 86_400_000 }];
+    sessionCount = sessionsList.length; return;
+  }
   try { const r = await session.api.call<{ sessions: typeof sessionsList }>("GET", "/v1/sessions"); sessionsList = r.sessions; sessionCount = r.sessions.length; } catch { /* offline */ }
 }
 
@@ -207,7 +221,6 @@ function wire(c: P.Ctx) {
     transfer: () => void P.transferDialog(c),
     "add-wallet": () => void P.walletDialog(c),
     "edit-wallet": (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.walletDialog(c, w); },
-    "del-wallet": (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.deleteWallet(c, w); },
     "add-recurring": () => void P.recurringDialog(c),
     "edit-recurring": (el) => { const r = c.ledger.recurring.find((y) => y.id === el.dataset.id); if (r) void P.recurringDialog(c, r); },
     "toggle-recurring": (el) => { const r = c.ledger.recurring.find((y) => y.id === el.dataset.id); if (r) session.put(ENTITY.recurring, { ...r, paused: !r.paused }); },
@@ -219,7 +232,11 @@ function wire(c: P.Ctx) {
     "cat-hide": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) session.put(ENTITY.category, { ...k, hidden: !k.hidden }); },
     "cat-add-sub": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) void P.subCategoryDialog(c, k); },
     "cat-edit": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k && !k.parentId) void P.categoryDialog(c, k); },
-    "open-group": (el) => void openGroupById(el.dataset.id!),
+    "open-group": (el) => {
+      // From the dashboard card: switch to Bareng first so the detail shows there.
+      if (page !== "bareng") { page = "bareng"; location.hash = "/bareng"; }
+      void openGroupById(el.dataset.id!);
+    },
     "back-groups": () => { openGroup = null; render(); },
     "reload-groups": () => void refreshGroups(),
     contribute: async () => { if (openGroup && (await contribute(openGroup, false))) await openGroupById(openGroup.row.id); },
@@ -251,8 +268,24 @@ function wire(c: P.Ctx) {
     },
     "save-name": () => {
       const name = $<HTMLInputElement>("#f-name")!.value.trim();
-      if (name) session.put(ENTITY.setting, { ...(c.ledger.profile ?? { id: "profile", primaryCurrency: "IDR", updatedAt: 0, deletedAt: null }), name });
+      if (name) {
+        session.put(ENTITY.setting, { ...(c.ledger.profile ?? { id: "profile", primaryCurrency: "IDR", updatedAt: 0, deletedAt: null }), name });
+        void publishProfile(name, c.ledger.profile?.photo ?? null);
+      }
       toast(t("Tersimpan.", "Saved."));
+    },
+    "edit-photo": async () => {
+      const p = session.ledger().profile; const name = p?.name ?? "—";
+      const next = await avatarDialog(name, p?.photo ?? null);
+      if (next === undefined) return;
+      session.put(ENTITY.setting, { ...(p ?? { id: "profile", name: "—", primaryCurrency: "IDR", updatedAt: 0, deletedAt: null }), photo: next });
+      await publishProfile(name, next);
+      toast(t("Foto profil disimpan.", "Profile photo saved."));
+      render();
+    },
+    "edit-group": async () => {
+      if (!openGroup) return;
+      if (await editGroupAppearance(openGroup)) { await openGroupById(openGroup.row.id); void refreshGroups(); }
     },
     primary: (el) => { session.put(ENTITY.setting, { ...(c.ledger.profile ?? { id: "profile", name: "—", updatedAt: 0, deletedAt: null }), primaryCurrency: el.dataset.cur! }); },
     theme: (el) => { setTheme(el.dataset.v!); render(); },
@@ -302,8 +335,14 @@ async function boot() {
   applyTheme(); document.documentElement.lang = lang();
   if (!(await session.restore())) { await renderLogin(); return; }
   render();
+  if (DEMO) {
+    if (!subscribed) { subscribed = true; installDemoGuard(root); }
+    await loadSessions(); render();
+    if (page === "bareng" || page === "dashboard") void refreshGroups();
+    return;
+  }
   if (!subscribed) { subscribed = true; onChange(() => { if (session.linked) render(); }); setInterval(() => void session.sync(), 30_000); }
-  void (async () => { apiRates = await fetchRates(); await session.loadInfo(); await loadSessions(); if (await session.sync()) P.ensureDefaultCategories(); render(); if (page === "bareng") void refreshGroups(); if (page === "admin") void refreshAdmin(); })();
+  void (async () => { apiRates = await fetchRates(); await session.loadInfo(); await loadSessions(); if (await session.sync()) P.ensureDefaultCategories(); render(); if (page === "bareng" || page === "dashboard") void refreshGroups(); if (page === "admin") void refreshAdmin(); })();
 }
 
 window.addEventListener("hashchange", () => {

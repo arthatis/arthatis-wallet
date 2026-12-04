@@ -131,12 +131,16 @@ data class Budget(
     override val deletedAt: Long? = null,
 ) : Syncable
 
-/** Small synced settings: `profile` holds name + primary currency. */
+/**
+ * Small synced settings: `profile` holds name + primary currency + an optional photo. [photo] is a base64 JPEG, square
+ * 256 px, without a `data:` prefix. null means no photo. Records written before the field existed still parse.
+ */
 @Serializable
 data class Profile(
     override val id: String = "profile",
     val name: String,
     val primaryCurrency: String,
+    val photo: String? = null,
     override val updatedAt: Long,
     override val deletedAt: Long? = null,
 ) : Syncable

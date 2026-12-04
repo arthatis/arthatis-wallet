@@ -194,12 +194,29 @@ fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier 
     Switch(checked, onChange, modifier, colors = SwitchDefaults.colors())
 }
 
+/**
+ * Circular avatar: the profile photo when there is one, otherwise the first letter on a tinted circle. The tint comes
+ * from the wallet palette and depends only on the name, so the same person keeps the same colour everywhere.
+ */
 @Composable
-fun Avatar(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier) {
-    val letter = name.trim().firstOrNull()?.uppercase() ?: "?"
-    Box(modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-        Text(letter, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleMedium)
+fun Avatar(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, photo: String? = null) {
+    val image = remember(photo) { com.arthatis.wallet.photo.ProfilePhoto.toImage(photo) }
+    if (image != null) {
+        Image(image, contentDescription = name, contentScale = ContentScale.Crop, modifier = modifier.size(size).clip(CircleShape))
+        return
     }
+    val letter = name.trim().firstOrNull()?.uppercase() ?: "?"
+    val tint = avatarTint(name)
+    Box(modifier.size(size).clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
+        Text(letter, color = glyphOn(tint), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** Stable colour for a name, picked from the wallet palette so avatars and wallets share one set of colours. */
+fun avatarTint(name: String): Color {
+    val palette = com.arthatis.wallet.core.walletColors
+    val index = (name.trim().lowercase().hashCode() and Int.MAX_VALUE) % palette.size
+    return hexColor(palette[index]) ?: Color.Gray
 }
 
 @Composable

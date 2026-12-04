@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.arthatis.wallet.bareng.MemberPreview
 import com.arthatis.wallet.core.Wallet
 import com.arthatis.wallet.core.WalletKind
 import com.arthatis.wallet.core.legacyIcon
@@ -141,6 +142,22 @@ fun AppCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, paddin
     ) { content() }
 }
 
+/**
+ * Member faces on a shared wallet's card: up to four overlapping avatars, the rest as "+N". Four or fewer need no text.
+ * `ring` is the card colour, so where one avatar overlaps the next the edge reads as a clean cut-out.
+ */
+@Composable
+fun FacePile(members: List<MemberPreview>, ring: Color, modifier: Modifier = Modifier) {
+    val shown = members.take(4)
+    val more = members.size - shown.size
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+            shown.forEach { m -> Avatar(m.name, 32.dp, modifier = Modifier.border(2.dp, ring, CircleShape), photo = m.photo) }
+        }
+        if (more > 0) Text("+$more", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 /** Glyph colour on a solid wallet colour: white on dark colours, near-black on light ones (yellow). */
 fun glyphOn(tint: Color): Color = if (tint.luminance() > 0.5f) Color(0xFF1A1C1A) else Color.White
 
@@ -204,17 +221,30 @@ fun WalletCard(name: String, meta: String?, extra: String?, balance: String, ico
     }
 }
 
+/** One member: 40 dp avatar (photo or initial), name, a line of detail, and the role as a chip on the right. */
 @Composable
-fun MemberRow(name: String, supporting: String, role: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun MemberRow(name: String, supporting: String, role: String, photo: String? = null, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     AppCard(modifier, onClick, padding = 0.dp) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name, 48.dp)
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(name, 40.dp, photo = photo)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (supporting.isNotBlank()) Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             Badge(role)
         }
+    }
+}
+
+/** Icon tile for a shared wallet: filled with the group colour, glyph black or white for contrast. */
+@Composable
+fun GroupTile(icon: ImageVector, tint: Color, size: Dp = 48.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(Radius.medium)).background(tint), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(size / 2), tint = glyphOn(tint))
     }
 }
 
@@ -332,27 +362,39 @@ fun BalanceHero(total: String, subtitle: String, statusChip: String, incomeLabel
 }
 
 /** O/SharedWalletCard. */
+/**
+ * A shared wallet in the list: a colour strip and icon tile in the group's own colour, the name and kind, the amount
+ * with its progress, and a footer line for members and target date.
+ */
 @Composable
 fun SharedWalletCard(
     name: String, kindLabel: String, amount: String, caption: String, fraction: Float,
-    memberNames: List<String>, memberCaption: String, modifier: Modifier = Modifier, onClick: () -> Unit,
+    footer: String, icon: ImageVector, tint: Color?, members: List<MemberPreview>? = null, modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
-    AppCard(modifier, onClick, padding = 20.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Badge(kindLabel, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
-            }
-            FitAmount(amount, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-            Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ProgressBar(fraction)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                memberNames.take(3).forEach { Avatar(it, 28.dp) }
-                Text(memberCaption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(tr("Lihat detail", "View details"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Icon(Icons.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+    val accent = tint ?: MaterialTheme.colorScheme.primary
+    AppCard(modifier, onClick, padding = 0.dp) {
+        Column {
+            Box(Modifier.fillMaxWidth().height(6.dp).background(accent))
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    GroupTile(icon, accent)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Badge(kindLabel, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FitAmount(amount, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                ProgressBar(fraction)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Faces replace the member count when they're known; the footer keeps only the target date then.
+                    if (!members.isNullOrEmpty()) FacePile(members, MaterialTheme.colorScheme.surfaceContainerHigh, Modifier.padding(end = 10.dp))
+                    Text(footer, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(tr("Lihat detail", "View details"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }

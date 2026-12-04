@@ -43,9 +43,18 @@ data class GroupMeta(
     val targetMinor: Long? = null,
     val targetDay: Long? = null,
     val note: String? = null,
+    /** A key from the wallet icon list (walletIconKeys). null = default icon. */
+    val icon: String? = null,
+    /** A hex colour from the wallet palette (walletColors). null = theme primary. */
+    val color: String? = null,
 )
 
-@Serializable data class MemberProfile(val name: String, val city: String? = null)
+/** This member's display profile inside a group. [photo] is a base64 JPEG (256 px square), same format as Profile.photo. */
+@Serializable data class MemberProfile(val name: String, val city: String? = null, val photo: String? = null)
+
+/** The display profile this phone writes into shared groups, built from the synced [com.arthatis.wallet.core.Profile]. */
+fun ownMemberProfile(profile: com.arthatis.wallet.core.Profile?): MemberProfile =
+    MemberProfile(profile?.name ?: "—", null, profile?.photo)
 
 @Serializable
 data class Contribution(
@@ -63,7 +72,11 @@ data class Contribution(
 data class Member(
     val vaultId: String, val role: String, val status: String,
     val name: String, val city: String?, val joinedAt: Long, val boxPub: ByteArray, val kemPub: ByteArray,
+    val photo: String? = null,
 )
+
+/** A face on a group's list card: an active member's name and photo. */
+data class MemberPreview(val name: String, val photo: String?)
 
 data class GroupSummary(
     val id: String, val role: String, val status: String, val epoch: Int,
@@ -139,6 +152,17 @@ class Bareng(
     private fun sealMeta(key: ByteArray, aadGroupId: String, meta: GroupMeta) =
         Crypto.sealText(key, ledgerJson.encodeToString(GroupMeta.serializer(), meta), GroupCrypto.metaAad(aadGroupId))
 
+    /**
+     * Faces for each group's list card: the active members' names and photos, one detail read per group. A group whose
+     * detail can't be read (or whose key isn't on this phone) maps to null, and its card falls back to the member count.
+     */
+    suspend fun previews(groups: List<GroupSummary>): Map<String, List<MemberPreview>?> =
+        groups.filter { it.status == "active" && it.meta != null }.associate { g ->
+            g.id to runCatching {
+                detail(g.id)?.second?.filter { it.status == "active" }?.map { MemberPreview(it.name, it.photo) }
+            }.getOrNull()
+        }
+
     suspend fun list(): List<GroupSummary> {
         val res = http.call("GET", "/v1/groups")["groups"]!!.jsonArray
         return res.map { item ->
@@ -158,12 +182,12 @@ class Bareng(
         }
     }
 
-    suspend fun create(meta: GroupMeta, ownerName: String, ownerCity: String?): String {
+    suspend fun create(meta: GroupMeta, ownerName: String, ownerCity: String?, ownerPhoto: String? = null): String {
         val keys = secrets.deviceKeys!!
         val gk = Crypto.randomBytes(32)
         // The id is assigned by the server, so the first copy is sealed under a placeholder id and re-saved with the real one.
         val tmp = "pending"
-        val profile = MemberProfile(ownerName, ownerCity)
+        val profile = MemberProfile(ownerName, ownerCity, ownerPhoto)
         val created = http.call(
             "POST", "/v1/groups",
             buildJsonObject {
@@ -185,6 +209,16 @@ class Bareng(
         http.call("PUT", "/v1/groups/$groupId/profile", buildJsonObject {
             put("profile", Crypto.sealText(gk, ledgerJson.encodeToString(MemberProfile.serializer(), profile), GroupCrypto.profileAad(groupId)))
         })
+    }
+
+    /** Re-sends this member's profile (name, photo) to every active group, so a changed photo reaches everyone in them. */
+    suspend fun publishProfile(groups: List<GroupSummary>, profile: MemberProfile) {
+        groups.filter { it.status == "active" }.forEach { runCatching { setProfile(it.id, it.epoch, profile) } }
+    }
+
+    /** Changes only the look of a group (icon, colour). Managers only; the server rejects anyone else with 403. */
+    suspend fun updateLook(groupId: String, epoch: Int, meta: GroupMeta, icon: String?, color: String?) {
+        updateMeta(groupId, epoch, meta.copy(icon = icon, color = color))
     }
 
     suspend fun updateMeta(groupId: String, epoch: Int, meta: GroupMeta) {
@@ -209,6 +243,7 @@ class Bareng(
                 mo["vaultId"]!!.jsonPrimitive.content, mo["role"]!!.jsonPrimitive.content, status,
                 profile?.name ?: "—", profile?.city, mo["joinedAt"]!!.jsonPrimitive.long,
                 Crypto.unb64(mo["boxPub"]!!.jsonPrimitive.content), Crypto.unb64(mo["kemPub"]!!.jsonPrimitive.content),
+                photo = profile?.photo,
             )
         }
         val summary = GroupSummary(
@@ -251,10 +286,10 @@ class Bareng(
         return Triple("${uri.scheme}://${uri.authority}", token, ik)
     }
 
-    suspend fun join(link: String, myName: String, myCity: String?): JoinResult {
+    suspend fun join(link: String, myName: String, myCity: String?, myPhoto: String? = null): JoinResult {
         val (origin, token, ik) = parseInvite(link) ?: return JoinResult.Invalid
         if (origin.trimEnd('/') != secrets.serverUrl?.trimEnd('/')) return JoinResult.WrongServer
-        val profile = Crypto.sealText(ik, ledgerJson.encodeToString(MemberProfile.serializer(), MemberProfile(myName, myCity)), GroupCrypto.INVITE_PROFILE_AAD)
+        val profile = Crypto.sealText(ik, ledgerJson.encodeToString(MemberProfile.serializer(), MemberProfile(myName, myCity, myPhoto)), GroupCrypto.INVITE_PROFILE_AAD)
         return try {
             val res = http.call("POST", "/v1/invites/join", buildJsonObject { put("token", token); put("profile", profile) })
             val preview = (res["preview"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content

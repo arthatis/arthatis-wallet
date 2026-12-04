@@ -29,22 +29,92 @@ h1, h2, h3, p { margin: 0; }
 .pill { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--shape-full); padding: 8px 12px; font-size: 12px; font-weight: 500; background: var(--secondaryContainer); color: var(--onSecondaryContainer); }
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
 .pill.warn .dot { background: var(--error); }
+.pill.demo { background: var(--tertiaryContainer); color: var(--onTertiaryContainer); }
 
 /* Cards & rows */
 .card { background: var(--surfaceContainerLow); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }
 .card.flat { padding: 0; }
+/* Shared (Bareng) cards get a visible tint so they don't blend into the page. */
+.card.shared { background: var(--secondaryContainer); color: var(--onSecondaryContainer); }
+.card.shared .muted, .card.shared .small { color: var(--onSecondaryContainer); opacity: .85; }
+.card.shared .link { color: var(--onSecondaryContainer); font-weight: 600; }
+.gcollected { color: var(--onSurface); font-weight: 600; font-size: 16px; margin-right: 6px; }
+.card.shared .shared-total { font-size: 24px; line-height: 32px; font-weight: 600; }
+.card.shared .row { background: var(--surfaceContainerLowest); color: var(--onSurface); }
+.card.shared .row .muted { color: var(--onSurfaceVariant); opacity: 1; }
 .grid { display: grid; gap: 16px; }
+/* Dashboard sections: one even rhythm between blocks. */
+.stack { display: grid; gap: 24px; }
+.stack > .link { justify-self: start; }
+
+/* Shared wallets (Bareng). --gc = the group colour, --gi = the glyph colour that reads on it, --av = avatar tint. */
+.gtile { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; flex: none; background: var(--gc); color: var(--gi, #fff); box-shadow: 0 2px 8px color-mix(in srgb, var(--gc) 40%, transparent); }
+.gtile svg { width: 24px; height: 24px; fill: currentColor; }
+.gtile-lg { width: 64px; height: 64px; border-radius: 18px; }
+.gtile-lg svg { width: 32px; height: 32px; }
+.gcard { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 12px; border: 0; text-align: left; color: var(--onSurface); background: var(--surfaceContainerHigh); box-shadow: inset 4px 0 0 var(--gc); cursor: pointer; min-width: 0; }
+.gcard:hover { background: var(--surfaceContainerHighest); }
+.gcard.locked { box-shadow: inset 4px 0 0 #8A8F87; }
+.gbody { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.gname { font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gname.big { font-size: 20px; line-height: 28px; white-space: normal; }
+.gsub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--onSurfaceVariant); }
+.gchev { font-size: 24px; line-height: 1; color: var(--onSurfaceVariant); flex: none; }
+/* Member faces on a list card: overlapping avatars in a ring the card's colour; anyone beyond the faces is "+N". */
+.facepile { display: inline-flex; align-items: center; padding-left: 4px; }
+.facepile .av { box-shadow: 0 0 0 2px var(--surfaceContainerHigh); background: color-mix(in srgb, var(--av, var(--primary)) 40%, var(--surfaceContainerHigh)); color: var(--onSurface); font-weight: 700; }
+.facepile .av + .av { margin-left: -10px; }
+.gcard:hover .facepile .av { box-shadow: 0 0 0 2px var(--surfaceContainerHighest); }
+.fp-more { font-size: 13px; font-weight: 500; color: var(--onSurfaceVariant); }
+.ghead { gap: 12px; box-shadow: inset 0 3px 0 var(--gc); }
+.ghead-top { display: flex; align-items: center; gap: 14px; }
+.ghead-top .btn { flex: none; }
+.gamount { font-size: 28px; font-weight: 600; line-height: 36px; }
+.members { padding: 4px 16px; gap: 0; }
+.mrow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.mrow + .mrow { border-top: 1px solid var(--outlineVariant); }
+.mtext { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mtext b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; overflow: hidden; background: color-mix(in srgb, var(--av, var(--primary)) 22%, transparent); color: var(--av, var(--primary)); font-weight: 600; font-size: 16px; }
+.av img { width: 100%; height: 100%; object-fit: cover; }
+.av-sm { width: 32px; height: 32px; font-size: 13px; }
+.av-lg { width: 88px; height: 88px; font-size: 34px; }
+.role { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: var(--shape-full); background: var(--surfaceContainerHighest); color: var(--onSurfaceVariant); white-space: nowrap; }
+.role.role-owner { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.role.role-admin { background: var(--tertiaryContainer); color: var(--onTertiaryContainer); }
+.role.role-member { background: var(--secondaryContainer); color: var(--onSecondaryContainer); }
+.profile-head { display: flex; align-items: center; gap: 16px; }
+.profile-head-text { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.av-xl { width: 120px; height: 120px; font-size: 44px; }
+/* Profile photo dialog: a photo is tappable (zoom) and has a camera badge on its lower-right edge (change); initials are plain. */
+.avatar-edit { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.avatar-wrap { position: relative; display: inline-grid; }
+.avatar-zoom { background: none; border: 0; padding: 0; border-radius: 50%; cursor: zoom-in; }
+.avatar-zoom:hover .av { filter: brightness(.96); }
+.avatar-zoom:focus-visible, .avatar-cam:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.avatar-cam { position: absolute; right: 2px; bottom: 2px; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: var(--primary); color: var(--onPrimary); display: grid; place-items: center; box-shadow: 0 0 0 4px var(--surfaceContainerHigh); cursor: pointer; }
+.avatar-cam svg { width: 18px; height: 18px; fill: currentColor; }
+.avatar-name { font-size: 18px; line-height: 24px; font-weight: 500; color: var(--onSurface); }
+.avatar-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; margin-top: 4px; min-height: 36px; }
+/* Full-size photo viewer: the dialog is only as big as the picture. */
+dialog.photo-zoom { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: 92vw; max-height: 92vh; padding: 0; background: transparent; border: 0; outline: none; }
+dialog.photo-zoom::backdrop { background: rgba(0, 0, 0, .8); }
+dialog.photo-zoom img { display: block; width: min(86vw, 86vh, 640px); aspect-ratio: 1; object-fit: cover; border-radius: 16px; cursor: zoom-out; }
+/* .btn sets display itself, which would win over the hidden attribute: keep hidden buttons hidden. */
+.btn[hidden] { display: none; }
 .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .cols-top { grid-template-columns: 1.4fr 1fr; }
 .section-title { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; font-weight: 500; }
 .section-title .grow { flex: 1; }
+/* An icon in a section title (Security: the lock) has no size of its own: without this it fills the card. */
+.section-title svg { width: 20px; height: 20px; flex: none; fill: currentColor; color: var(--primary); }
 .link { color: var(--primary); font-weight: 500; background: none; border: 0; padding: 4px 0; }
 .hero { background: var(--primaryContainer); color: var(--onPrimaryContainer); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
 .hero .big { font-size: 32px; line-height: 40px; font-weight: 600; }
 .hero hr { border: 0; height: 1px; background: var(--outlineVariant); width: 100%; margin: 0; }
 .hero .stats { display: flex; gap: 24px; }
-.hero .income { color: var(--primary); font-weight: 500; font-size: 16px; }
+.hero .income { color: var(--onPrimaryContainer); font-weight: 500; font-size: 16px; }
 .hero .expense { font-weight: 500; font-size: 16px; }
 .row { display: flex; align-items: center; gap: 12px; background: var(--surfaceContainerLow); border-radius: 10px; padding: 10px 14px; border: 0; width: 100%; text-align: left; }
 .row .chev-side svg { width: 20px; height: 20px; fill: currentColor; transform: rotate(-90deg); color: var(--onSurfaceVariant); }
@@ -73,6 +143,8 @@ button.row:hover { background: var(--surfaceContainer); }
 .btn.outlined { background: transparent; color: var(--onSurfaceVariant); box-shadow: inset 0 0 0 1px var(--outline); }
 .btn.text { background: transparent; color: var(--primary); }
 .btn.danger { color: var(--error); }
+/* Delete actions sit on a tinted background so they read as buttons, not as plain text. */
+.btn.text.danger { background: var(--errorContainer); color: var(--onErrorContainer); }
 .btn.lg { min-height: 44px; padding: 0 20px; font-size: 16px; }
 .btn.sm { min-height: 32px; padding: 0 10px; font-size: 13px; }
 .btn:disabled { opacity: .38; cursor: not-allowed; }
@@ -91,20 +163,27 @@ input[type="checkbox"] { accent-color: var(--primary); width: 18px; height: 18px
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 .field .hint { font-size: 12px; color: var(--onSurfaceVariant); padding: 0 12px; }
 .search { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; border-radius: 10px; background: var(--surfaceContainerHighest); }
-.search svg { width: 20px; height: 20px; fill: currentColor; flex: none; color: var(--onSurfaceVariant); }
+/* Only the leading search glyph is muted; a button inside (Chat AI send) keeps its own on-primary colour. */
+.search > svg { width: 20px; height: 20px; fill: currentColor; flex: none; color: var(--onSurfaceVariant); }
+.search .btn { flex: none; width: 32px; padding: 0; }
 .search input { flex: 1; border: 0; background: none; outline: none; font-size: 16px; }
 /* Switch: the checkbox is the track (hidden-style input), <i> is the thumb. Works without ::after on an input. */
 .switch { position: relative; width: 40px; height: 24px; flex: none; }
 .switch input { appearance: none; position: absolute; inset: 0; width: 40px; height: 24px; border-radius: 12px; border: 2px solid var(--outline); background: var(--surfaceContainerHighest); margin: 0; cursor: pointer; transition: background .15s; }
-.switch i { position: absolute; top: 4px; left: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); pointer-events: none; transition: transform .15s, background .15s; }
+/* Thumb centred in the 40 × 24 track: 12 px off (6 px from each edge), 16 px on (4 px from each edge). */
+.switch i { position: absolute; top: 6px; left: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); pointer-events: none; transition: all .15s; }
 .switch input:checked { background: var(--primary); border-color: var(--primary); }
-.switch input:checked + i { transform: translateX(16px); background: var(--onPrimary); }
+.switch input:checked + i { top: 4px; left: 20px; width: 16px; height: 16px; background: var(--onPrimary); }
 
 /* Empty states: Ollie + one line, full width inside a grid */
-.empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 4px; padding: 16px 8px; text-align: center; }
+/* Empty states sit in the middle of the space they're given, both ways. */
+.empty { grid-column: 1 / -1; display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 240px; padding: 16px 8px; text-align: center; }
 .empty img { width: 96px; height: 96px; object-fit: contain; }
-.empty.compact { padding: 8px; }
-.empty.compact img { width: 56px; height: 56px; }
+.empty.compact { min-height: 150px; padding: 8px; }
+.empty.compact img { width: 64px; height: 64px; }
+/* Whole-page empty state: fills the visible height so it sits in the middle of the screen. */
+.page-empty { min-height: calc(100vh - 220px); display: grid; place-items: center; }
+.page-empty .empty { min-height: 0; }
 
 /* Settings: categories as cards. Root header toggles its sub-categories (closed by default). */
 .cat-group { background: var(--surfaceContainerLow); border-radius: 10px; overflow: hidden; }
@@ -129,9 +208,9 @@ dialog h2 { font-size: 24px; line-height: 32px; font-weight: 400; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--inverseSurface); color: var(--inverseOnSurface); padding: 14px 20px; border-radius: 4px; z-index: 50; }
 
 /* Charts */
-.chart text { fill: var(--onSurfaceVariant); font-size: 11px; font-family: inherit; }
+.chart text { fill: var(--onSurfaceVariant); font-size: 13px; font-family: inherit; }
 .chart .grid-line { stroke: var(--outlineVariant); stroke-width: 1; }
-.legend { display: flex; gap: 16px; align-items: center; font-size: 12px; color: var(--onSurfaceVariant); }
+.legend { display: flex; gap: 16px; align-items: center; font-size: 13px; color: var(--onSurfaceVariant); }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
 .donut-wrap { display: grid; grid-template-columns: 160px 1fr; gap: 20px; align-items: center; }
 

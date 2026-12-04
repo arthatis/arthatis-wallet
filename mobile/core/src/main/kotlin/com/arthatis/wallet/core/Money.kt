@@ -8,6 +8,8 @@ data class CurrencyInfo(
     val code: String, val scale: Int, val symbol: String, val group: Char = ',', val decimal: Char = '.',
     /** Trailing fraction zeros are dropped down to this many digits (`Rp14.125.000` with 0, `$5.00` with 2). */
     val minFraction: Int = 2,
+    /** English name shown in the currency list, e.g. `US Dollar`. Empty when unknown. */
+    val name: String = "",
 )
 
 /**
@@ -17,21 +19,33 @@ data class CurrencyInfo(
  */
 const val MONEY_SCALE = 4
 private val defaultCurrencies = listOf(
-    CurrencyInfo("IDR", MONEY_SCALE, "Rp", '.', ',', minFraction = 0),
-    CurrencyInfo("USD", MONEY_SCALE, "$"),
-    CurrencyInfo("SGD", MONEY_SCALE, "S$"),
-    CurrencyInfo("MYR", MONEY_SCALE, "RM"),
-    CurrencyInfo("EUR", MONEY_SCALE, "\u20ac", '.', ','),
+    CurrencyInfo("IDR", MONEY_SCALE, "Rp", '.', ',', minFraction = 0, name = "Indonesian Rupiah"),
+    CurrencyInfo("USD", MONEY_SCALE, "$", name = "US Dollar"),
+    CurrencyInfo("SGD", MONEY_SCALE, "S$", name = "Singapore Dollar"),
+    CurrencyInfo("MYR", MONEY_SCALE, "RM", name = "Malaysian Ringgit"),
+    CurrencyInfo("EUR", MONEY_SCALE, "\u20ac", '.', ',', name = "Euro"),
 )
 
-@Volatile private var addedCurrencies: List<String> = emptyList()
+@Volatile private var addedCurrencies: List<CurrencyInfo> = emptyList()
+@Volatile private var hiddenCurrencies: Set<String> = emptySet()
 
-/** Defaults first, then the codes the user added (in order). Added codes use the code itself as prefix, e.g. `CHF `. */
+/**
+ * Defaults first (minus any the user removed), then the currencies the user added, in order.
+ * Added codes use the code itself as prefix, e.g. `CHF `.
+ */
 val supportedCurrencies: List<CurrencyInfo>
-    get() = defaultCurrencies + addedCurrencies.filter { add -> defaultCurrencies.none { it.code == add } }.map { CurrencyInfo(it, MONEY_SCALE, "$it\u00a0") }
+    get() = defaultCurrencies.filter { it.code !in hiddenCurrencies } +
+        addedCurrencies.filter { add -> add.code !in hiddenCurrencies && defaultCurrencies.none { it.code == add.code } }
 
-/** Called once at start-up and after the user adds a currency. Codes are upper-case ISO 4217. */
-fun registerAddedCurrencies(codes: List<String>) { addedCurrencies = codes.map { it.uppercase() }.distinct() }
+/**
+ * Called once at start-up and after the user adds or removes a currency. [added] pairs each extra code with its
+ * name; [hidden] lists defaults the user removed (they can be added back). Codes are upper-case ISO 4217.
+ */
+fun registerCurrencies(added: List<Pair<String, String>>, hidden: List<String>) {
+    addedCurrencies = added.map { (code, name) -> CurrencyInfo(code.uppercase(), MONEY_SCALE, "${code.uppercase()}\u00a0", name = name) }
+        .distinctBy { it.code }
+    hiddenCurrencies = hidden.map { it.uppercase() }.toSet()
+}
 
 fun currencyInfo(code: String): CurrencyInfo =
     supportedCurrencies.firstOrNull { it.code == code } ?: CurrencyInfo(code, MONEY_SCALE, "$code\u00a0")

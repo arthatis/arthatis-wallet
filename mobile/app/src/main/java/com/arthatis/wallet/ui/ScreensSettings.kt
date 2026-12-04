@@ -94,7 +94,7 @@ fun SettingsScreen(vm: AppViewModel) {
         Page {
             AppCard(onClick = { nameText = ledger.profile?.name ?: ""; editName = true }, padding = 16.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(ledger.profile?.name ?: "?", 48.dp)
+                    Avatar(ledger.profile?.name ?: "?", 48.dp, photo = ledger.profile?.photo)
                     Column(Modifier.weight(1f)) {
                         Text(ledger.profile?.name ?: "—", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         Hint(if (settings.connected) tr("Terhubung · ${settings.serverUrl?.removePrefix("https://")}", "Connected · ${settings.serverUrl?.removePrefix("https://")}") else tr("Mode offline · data lokal", "Offline mode · local data"))
@@ -140,8 +140,13 @@ fun SettingsScreen(vm: AppViewModel) {
         }
     }
     if (editName) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { editName = false }, title = { Text(tr("Nama", "Name")) },
-        text = { AppTextField(nameText, { nameText = it }, tr("Nama", "Name")) },
+        onDismissRequest = { editName = false }, title = { Text(tr("Profil", "Profile")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                ProfilePhotoEditor(vm, nameText.ifBlank { ledger.profile?.name ?: "?" }, ledger.profile?.photo)
+                AppTextField(nameText, { nameText = it }, tr("Nama", "Name"))
+            }
+        },
         confirmButton = { androidx.compose.material3.TextButton({ vm.setName(nameText.trim()); editName = false }) { Text(tr("Simpan", "Save")) } },
         dismissButton = { androidx.compose.material3.TextButton({ editName = false }) { Text(tr("Batal", "Cancel")) } },
     )
@@ -382,99 +387,3 @@ fun BudgetsScreen(vm: AppViewModel) {
     }
 }
 
-
-/** Main currency, daily rates against IDR, and "Tambah mata uang" from the rates API list. */
-@Composable
-fun CurrencyScreen(vm: AppViewModel) {
-    val ledger by vm.ledger.collectAsState()
-    val rates by vm.rates.collectAsState()
-    val primary = ledger.profile?.primaryCurrency ?: "IDR"
-    var editRate by remember { mutableStateOf<RatePair?>(null) }
-    var rateText by remember { mutableStateOf("") }
-    var adding by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        TopBar(tr("Mata uang & kurs", "Currency & rates"), onBack = { vm.back() })
-        Page {
-            AppCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(tr("Mata uang utama", "Main currency"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    ChipRow { supportedCurrencies.forEach { c -> AppChip("${c.code} ${c.symbol}", primary == c.code, { vm.setPrimaryCurrency(c.code) }) } }
-                    Hint(tr("Saldo, total, dan input nominal mengikuti mata uang ini.", "Balances, totals and amount input follow this currency."))
-                }
-            }
-            AppCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(tr("Kurs penukaran", "Exchange rates"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    supportedCurrencies.filter { it.code != "IDR" }.map { RatePair(it.code, "IDR") }.forEach { pair ->
-                        val rate = rates.effective(pair)
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(pair.key, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                            Column(horizontalAlignment = Alignment.End) {
-                                // Flush to the right edge: no button padding, so the rate lines up with the hint below it.
-                                Text(
-                                    rate?.let { "Rp${formatRate(it)}" } ?: "—",
-                                    Modifier.clickable { rateText = rate?.let { r -> formatRate(r) } ?: ""; editRate = pair },
-                                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                                )
-                                Hint(if (rates.isManual(pair)) tr("Manual", "Manual") else tr("Otomatis · API", "Automatic · API"), Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                            }
-                        }
-                    }
-                    Hint(tr("Kurs dipakai untuk total saldo dan konversi antar dompet. Ketuk nilai kurs untuk mengubah manual — kosongkan untuk kembali ke kurs API.", "Rates are used for the total balance and conversions between wallets. Tap a rate to change it — clear it to return to the API rate."))
-                    AppButton(tr("Perbarui kurs", "Refresh rates"), { vm.refreshRates() }, style = BtnStyle.Tonal, size = BtnSize.S)
-                }
-            }
-            AppButton(tr("Tambah mata uang", "Add currency"), { adding = true }, Modifier.fillMaxWidth(), style = BtnStyle.Tonal, icon = Icons.Rounded.Add)
-        }
-    }
-    editRate?.let { pair ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { editRate = null }, title = { Text(tr("Kurs ${pair.key}", "Rate ${pair.key}")) },
-            text = { AppTextField(rateText, { rateText = it }, pair.key, keyboard = KeyboardType.Decimal, supporting = tr("Kosongkan untuk kembali ke kurs API.", "Leave empty to use the API rate.")) },
-            confirmButton = { androidx.compose.material3.TextButton({ vm.editRate(pair.base, pair.quote, parseRateInput(rateText)); editRate = null }) { Text(tr("Simpan", "Save")) } },
-            dismissButton = { androidx.compose.material3.TextButton({ editRate = null }) { Text(tr("Batal", "Cancel")) } },
-        )
-    }
-    if (adding) AddCurrencyDialog(vm) { adding = false }
-}
-
-/** Lists every currency the rates API publishes; tapping one adds it. Already-added currencies are marked. */
-@Composable
-fun AddCurrencyDialog(vm: AppViewModel, onDone: () -> Unit) {
-    var list by remember { mutableStateOf<Map<String, String>?>(null) }
-    var loaded by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { list = vm.availableCurrencies(); loaded = true }
-    val owned = supportedCurrencies.map { it.code }.toSet()
-    val shown = list?.entries?.filter { (code, name) -> query.isBlank() || code.contains(query, true) || name.contains(query, true) }?.sortedBy { it.key }.orEmpty()
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDone, title = { Text(tr("Tambah mata uang", "Add currency")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppTextField(query, { query = it }, tr("Cari kode atau nama", "Search code or name"))
-                when {
-                    !loaded -> Hint(tr("Memuat daftar…", "Loading list…"))
-                    list == null -> Hint(tr("Daftar mata uang tidak bisa dimuat. Periksa koneksi internet.", "Couldn't load the currency list. Check your connection."))
-                    shown.isEmpty() -> Hint(tr("Tidak ada yang cocok.", "Nothing matches."))
-                }
-                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    shown.forEach { (code, name) ->
-                        val has = code in owned
-                        Row(
-                            Modifier.fillMaxWidth().clickable(enabled = !has) { vm.addCurrency(code); onDone() }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(code, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                                Hint(name)
-                            }
-                            if (has) Hint(tr("Sudah ada", "Added"))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onDone) { Text(tr("Tutup", "Close")) } },
-    )
-}
