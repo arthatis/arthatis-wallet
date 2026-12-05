@@ -212,7 +212,13 @@ function securityPage(): string {
   const gk = DEMO ? new Map(demoGroupRows().map((g) => [g.id, null])) : session.groupKeys();
   return `${accessCard()}<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p></div>
   <div class="section-title">${t("Sesi web aktif", "Active web sessions")}</div><div class="list">${sessionsList.map((s) => `<div class="row"><span class="texts"><b>${esc(s.label)}${s.id === session.deviceId ? ` · ${t("sesi ini", "this session")}` : ""}</b><span class="muted small">${new Date(s.lastSeenAt).toLocaleString(lang() === "en" ? "en-GB" : "id-ID", { dateStyle: "medium", timeStyle: "short" })}</span></span><button class="btn text sm danger" data-act="revoke" data-id="${s.id}">${t("Cabut", "Revoke")}</button></div>`).join("") || `<p class="muted">—</p>`}</div><button class="btn outlined" style="width:fit-content" data-act="revoke-all">${t("Cabut semua sesi web", "Revoke all web sessions")}</button>
-  <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>`;
+  <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>${deleteVaultCard()}`;
+}
+
+/** Google Play: the vault (the account) can be deleted from the web too. The server admin vault cannot. */
+function deleteVaultCard(): string {
+  if (session.info?.isAdmin) return "";
+  return `<div class="card"><div class="section-title" style="color:var(--error)">${t("Hapus vault dari server", "Delete vault from server")}</div><p class="muted small">${t("Menghapus vault ini dan semua datanya dari server, termasuk sesi web dan email pemulihan. Data di HP tetap ada. Ekspor dulu bila perlu cadangan.", "Deletes this vault and all its data from the server, including web sessions and the recovery email. Data on your phone stays. Export first if you want a backup.")}</p><div class="chips"><button class="btn tonal sm" data-act="go" data-page="data">${t("Ekspor dulu", "Export first")}</button><button class="btn text sm danger" data-act="delete-vault">${t("Hapus vault dari server", "Delete vault from server")}</button></div></div>`;
 }
 
 async function loadSessions() {
@@ -330,6 +336,20 @@ function wire(c: P.Ctx) {
       await session.api.call("DELETE", `/v1/sessions/${el.dataset.id}`).catch(() => {});
       if (el.dataset.id === session.deviceId) { await session.logout(false); await boot(); return; }
       await loadSessions(); render();
+    },
+    "delete-vault": async () => {
+      const word = t("HAPUS", "DELETE");
+      const body = `<p class="muted">${esc(t(
+        "Semua data vault ini di server dihapus permanen: catatan terenkripsi, sesi web, email pemulihan, dan cadangan recovery key. Grup Bareng milikmu pindah ke anggota lain; kamu keluar dari grup lain. Masa aktif hosted yang tersisa ikut hangus. Data di HP tetap ada dan HP lanjut tanpa server.",
+        "All of this vault's data on the server is deleted permanently: encrypted records, web sessions, the recovery email and the recovery key backup. Bareng groups you own pass to another member; you leave other groups. Any hosted time left is lost. Data on your phone stays and the phone continues without a server.",
+      ))}</p>${field("confirm", t(`Ketik ${word} untuk melanjutkan`, `Type ${word} to continue`), "", { required: true })}`;
+      const f = await dialog(t("Hapus vault dari server?", "Delete the vault from the server?"), body, t("Hapus", "Delete"), true);
+      if (!f) return;
+      if (String(f.get("confirm") ?? "").trim().toUpperCase() !== word) { toast(t(`Ketik ${word} persis.`, `Type ${word} exactly.`)); return; }
+      try { await session.api.call("DELETE", "/v1/vault"); }
+      catch (e) { toast((e as { code?: string })?.code === "admin_cannot_delete" ? t("Vault admin server tidak bisa dihapus.", "The server admin vault can't be deleted.") : t("Gagal. Periksa koneksi ke server.", "Failed. Check the server connection.")); return; }
+      await session.logout(false); await boot();
+      toast(t("Vault dihapus dari server. Browser ini sudah logout.", "The vault was deleted from the server. This browser is signed out."));
     },
     "revoke-all": async () => { await session.api.call("POST", "/v1/sessions/revoke-all").catch(() => {}); await session.logout(false); await boot(); },
   };

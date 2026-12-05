@@ -60,11 +60,12 @@ export function requireAuth(deps: AppDeps): MiddlewareHandler<HonoEnv> {
     if (!row || row.revoked_at !== null) return c.json({ error: "unauthorized" }, 401);
     const now = deps.now();
     if (row.suspended_at !== null) return c.json({ error: "suspended" }, 403);
-    // Hosted servers: an unactivated or expired vault (past the grace period) may only read its own status,
-    // so the app can show its ID and a pay link.
+    // Hosted servers: an unactivated or expired vault (past the grace period) may only read its own status
+    // (so the app can show its ID and a pay link) or delete itself.
     if (!accessOf(deps.policy, row, now).active) {
-      const statusRead = c.req.method === "GET" && /\/v1\/vault$/.test(c.req.path);
-      if (!statusRead) return c.json({ error: "payment_required", vaultId: row.vault_id }, 402);
+      // Deleting the vault is always allowed, paid or not.
+      const own = /\/v1\/vault$/.test(c.req.path) && (c.req.method === "GET" || c.req.method === "DELETE");
+      if (!own) return c.json({ error: "payment_required", vaultId: row.vault_id }, 402);
     }
     deps.db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now, row.id);
     c.set("auth", { vaultId: row.vault_id, deviceId: row.id, kind: row.kind, isAdmin: row.is_admin === 1 });
