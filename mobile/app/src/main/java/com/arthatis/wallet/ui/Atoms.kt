@@ -11,12 +11,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -200,16 +204,26 @@ fun SecretTextField(value: String, onChange: (String) -> Unit, label: String, mo
 }
 
 /**
- * Keeps a focused field above the keyboard: once the keyboard has risen, the enclosing scrolling page brings the field into view.
+ * Keeps a focused field above the keyboard. While the field has focus, every change in the keyboard's height (it rising,
+ * or switching to a taller layout) scrolls the enclosing page so the field is in view again, once the height has settled.
+ * A fixed delay is not enough: keyboards take different times to rise, and a scroll measured mid-animation does nothing.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.scrollIntoViewOnFocus(): Modifier {
     val requester = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
-    return this.bringIntoViewRequester(requester).onFocusChanged { state ->
-        if (state.isFocused) scope.launch { delay(350); requester.bringIntoView() }
+    var focused by remember { mutableStateOf(false) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ime = WindowInsets.ime
+    LaunchedEffect(focused) {
+        if (!focused) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { ime.getBottom(density) }.collectLatest {
+            // Wait a frame or two after the last change so the page's own padding (imePadding) has caught up.
+            delay(60)
+            requester.bringIntoView()
+        }
     }
+    return this.bringIntoViewRequester(requester).onFocusChanged { focused = it.isFocused }
 }
 
 /** Switch 52 × 32 (M3 default size). */

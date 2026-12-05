@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
@@ -22,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.asPaddingValues
@@ -79,7 +83,20 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                 val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val pageBottom = when { route == Route.Main -> padding.calculateBottomPadding(); pinned -> 0.dp; else -> navInset }
                 androidx.compose.runtime.CompositionLocalProvider(LocalPageBottom provides pageBottom) {
-                Box(Modifier.fillMaxSize().statusBarsPadding().then(if (pinned) Modifier.navigationBarsPadding() else Modifier).imePadding()) {
+                // Room for the keyboard, measured directly: how far the keyboard reaches up into this box. imePadding() alone
+                // came out as 0 here (the keyboard insets were already consumed above), so fields at the bottom of a page
+                // (opening balance in Add wallet) stayed hidden behind the keyboard.
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val windowHeight = androidx.compose.ui.platform.LocalView.current.rootView.height
+                val imeTop = windowHeight - androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
+                var boxBottom by remember { androidx.compose.runtime.mutableIntStateOf(windowHeight) }
+                val keyboard = with(density) { (boxBottom - imeTop).coerceAtLeast(0).toDp() }
+                Box(
+                    Modifier.fillMaxSize().statusBarsPadding().then(if (pinned) Modifier.navigationBarsPadding() else Modifier)
+                        .onGloballyPositioned { boxBottom = (it.positionInWindow().y + it.size.height).toInt() }
+                        .padding(bottom = keyboard)
+                        .consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.ime),
+                ) {
                     Crossfade(route to tab, label = "route") { (r, t) ->
                         when (r) {
                             Route.Loading -> LoadingScreen(vm)
