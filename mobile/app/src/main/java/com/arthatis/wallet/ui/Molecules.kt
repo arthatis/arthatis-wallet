@@ -335,7 +335,7 @@ fun NavBar(active: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) 
 
 /** O/BalanceHero: primaryContainer, radius 28. */
 @Composable
-fun BalanceHero(total: String, subtitle: String, statusChip: String, incomeLabel: String, income: String, expenseLabel: String, expense: String, modifier: Modifier = Modifier) {
+fun BalanceHero(total: String, subtitle: String?, statusChip: String, incomeLabel: String, income: String, expenseLabel: String, expense: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.extraLarge)).background(scheme.primaryContainer).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -346,7 +346,7 @@ fun BalanceHero(total: String, subtitle: String, statusChip: String, incomeLabel
             }
         }
         FitAmount(total, style = MaterialTheme.typography.headlineLarge, color = scheme.onPrimaryContainer)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
+        if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
