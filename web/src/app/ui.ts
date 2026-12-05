@@ -38,6 +38,8 @@ const P: Record<string, string> = {
   cat: "M12 2 2 7l10 5 10-5-10-5zm0 13L2 10v2l10 5 10-5v-2l-10 5z",
   lock: "M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z",
   search: "M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+  visibility: "M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z",
+  visibilityOff: "M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78 3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z",
   logout: "m17 7-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z",
   wi_bank: "M4 10v7h3v-7H4zm6 0v7h3v-7h-3zM2 22h19v-3H2v3zm14-12v7h3v-7h-3zm-4.5-9L2 6v2h19V6l-9.5-5z",
   wi_cash: "M19 14V6c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zm-9-1c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-6v11c0 1.1-.9 2-2 2H4v-2h17V7h2z",
@@ -100,8 +102,29 @@ export function dialog(title: string, body: string, ok = t("Simpan", "Save"), da
   });
 }
 
-export const field = (name: string, label: string, value = "", opts: { type?: string; hint?: string; placeholder?: string; required?: boolean; amount?: string } = {}) =>
-  `<div class="field"><label for="f-${name}">${esc(label)}</label><input id="f-${name}" name="${name}" ${opts.amount ? `data-amount="${esc(opts.amount)}" inputmode="decimal"` : ""} type="${opts.type ?? "text"}" value="${esc(value)}" placeholder="${esc(opts.placeholder ?? "")}" ${opts.required ? "required" : ""} autocomplete="off">${opts.hint ? `<span class="hint">${esc(opts.hint)}</span>` : ""}</div>`;
+/**
+ * Text field. `secret`: a password-style field that shows the stored value masked (never an empty box when something
+ * is saved), with an eye button to reveal it. Editing it replaces the stored value.
+ */
+export const field = (name: string, label: string, value = "", opts: { type?: string; hint?: string; placeholder?: string; required?: boolean; amount?: string; secret?: boolean } = {}) => {
+  const input = `<input id="f-${name}" name="${name}" ${opts.amount ? `data-amount="${esc(opts.amount)}" inputmode="decimal"` : ""} type="${opts.secret ? "password" : opts.type ?? "text"}" value="${esc(value)}" placeholder="${esc(opts.placeholder ?? "")}" ${opts.required ? "required" : ""} autocomplete="off"${opts.secret ? ' spellcheck="false"' : ""}>`;
+  const control = opts.secret
+    ? `<span class="secret">${input}<button type="button" class="secret-eye" aria-label="${esc(lang() === "en" ? "Show" : "Tampilkan")}" aria-pressed="false">${icon("visibility")}</button></span>`
+    : input;
+  return `<div class="field"><label for="f-${name}">${esc(label)}</label>${control}${opts.hint ? `<span class="hint">${esc(opts.hint)}</span>` : ""}</div>`;
+};
+
+/** Eye buttons of secret fields: one listener for the whole document (fields are re-rendered as HTML strings). */
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+  const eye = (e.target as HTMLElement).closest<HTMLButtonElement>(".secret-eye");
+  if (!eye) return;
+  const input = eye.previousElementSibling as HTMLInputElement;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  eye.setAttribute("aria-pressed", String(show));
+  eye.setAttribute("aria-label", lang() === "en" ? (show ? "Hide" : "Show") : (show ? "Sembunyikan" : "Tampilkan"));
+  eye.innerHTML = icon(show ? "visibilityOff" : "visibility");
+});
 
 export const select = (name: string, label: string, options: [string, string][], value = "") =>
   `<div class="field"><label for="f-${name}">${esc(label)}</label><select id="f-${name}" name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;

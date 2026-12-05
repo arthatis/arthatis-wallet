@@ -38,6 +38,12 @@ class MainActivity : AppCompatActivity() {
     /** The email notification opens the list of email drafts. */
     private fun handle(intent: android.content.Intent?) {
         if (intent?.getStringExtra("open") == "email-drafts") { vm.openEmailDrafts(); intent.removeExtra("open") }
+        // arthatis://recover?code=…&server=… from the recovery page: only fills in the form, nothing runs by itself.
+        val data = intent?.data
+        if (data?.scheme == "arthatis" && data.host == "recover") {
+            data.getQueryParameter("code")?.let { vm.openRecovery(it, data.getQueryParameter("server")) }
+            intent.data = null
+        }
     }
 
     override fun onStart() {

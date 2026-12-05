@@ -364,3 +364,13 @@ class ReceiptExtrasTest {
         assertEquals(LineRole.Charge, r.extras.single().role)
     }
 }
+
+class RecoveryCodeTest {
+    @Test fun acceptsCodeOrLink() {
+        val code = "K7M2-Q9XA-HB4T-ZW8R-N3PC"
+        assertEquals(code, parseRecoveryCode(code))
+        assertEquals(code, parseRecoveryCode(" k7m2 q9xa hb4t zw8r n3pc "))
+        assertEquals(code, parseRecoveryCode("https://wallet.arthatis.com/auth/recover#code=$code"))
+        assertEquals(code, parseRecoveryCode("arthatis://recover?code=$code&server=https%3A%2F%2Fwallet.arthatis.com"))
+    }
+}

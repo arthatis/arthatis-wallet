@@ -2,6 +2,17 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.3.0] — pre-release
+
+- **Account recovery by code.** The recovery email now carries a short code (`XXXX-XXXX-XXXX-XXXX-XXXX`) to copy, plus a button. The button opens a page that shows the code with Copy, and on Android "Open in the app" fills in Restore account. The app's code field takes the code in any case, with or without dashes, or the whole link. Before, the email had only a link that opened nothing, and you had to copy the part after `#token=` yourself.
+- **New email design** for every email the server sends (registration code, recovery email check, recovery, contact): Ollie in a green header, a card with a large code box and button, and a plain-text version. Ollie is an inline attachment, so it shows on self-hosted servers too.
+- **Saved secrets stay visible as filled fields.** The app password (email) and API key (AI) on the phone, and the API key on the web, show the saved value masked with an eye button to reveal it; editing replaces it. Before, the phone showed both in clear text and the web showed an empty box.
+- **Avatar initials** scale with the circle and are bold, so they fill the large profile avatar.
+- "Made in Jakarta" is gone from About.
+- **Paid servers: grace period, reminders, retention.** After the paid-until date, sync keeps working for `GRACE_DAYS` (default 3) and the app and web say until when. Vaults with a recovery email get a reminder 7 days and 1 day before the date. A vault that stopped paying is deleted from the server `RETENTION_DAYS` (default 180) after the date, with emails 30 and 7 days before; the app shows the date. `deactivate` still ends access at once.
+- **The phone notices a payment by itself** while it waits for activation: every 15 seconds for 10 minutes after the payment page was opened, then every minute. The web refreshes the access dates after a payment.
+- **Hosted access in Security** (phone and web): on a paid server, the paid-until date, the vault ID with Copy, and a Renew button are always there, so you can renew before access ends. Before, the vault ID showed only once access had stopped.
+
 ## [0.2.1] — pre-release
 
 - **The amount keypad works like a calculator with two lines.** A smaller, right-aligned line above the amount shows the calculation as you type it (`25.000 + 12.000 × 2 +`); the big line shows the result. Long calculations scroll to the newest key. An operator still waiting for its next number is ignored, so the amount shown is the amount saved (before, `25000+` turned red and couldn't be saved).

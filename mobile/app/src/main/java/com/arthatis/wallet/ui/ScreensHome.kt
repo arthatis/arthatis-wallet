@@ -91,7 +91,28 @@ fun TxList(txs: List<Tx>, ledger: Ledger, vm: AppViewModel) {
 fun AccessCard(vm: AppViewModel) {
     val blocked by vm.blocked.collectAsState()
     val status by vm.vaultStatus.collectAsState()
+    val en = vm.prefs.language == "en"
+    // Late but within the grace period: sync still works; say until when, with a renew button.
+    if (blocked == null) {
+        val st = status?.takeIf { it.inGrace && it.graceUntil != null } ?: return
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val scheme = MaterialTheme.colorScheme
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.medium)).background(scheme.tertiaryContainer).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("Masa aktif sudah habis", "Your access has ended"), style = MaterialTheme.typography.titleSmall, color = scheme.onTertiaryContainer)
+            Text(tr("Sinkron masih berjalan sampai ${accessDate(st.graceUntil!!, en)}. Perpanjang sebelum itu supaya tidak terputus.", "Sync keeps working until ${accessDate(st.graceUntil!!, en)}. Renew before then so it doesn't stop."), style = MaterialTheme.typography.bodyMedium, color = scheme.onTertiaryContainer)
+            st.payLink?.let { link -> AppButton(tr("Perpanjang", "Renew"), { vm.openPayment(context, link) }, size = BtnSize.S) }
+        }
+        return
+    }
     val reason = blocked ?: return
+    // Waiting for a payment: check again by itself, often right after the payment page was opened, then every minute.
+    if (reason == "payment_required") LaunchedEffect(Unit) {
+        while (true) {
+            val recent = System.currentTimeMillis() - vm.payOpenedAt < 10 * 60_000
+            kotlinx.coroutines.delay(if (recent) 15_000 else 60_000)
+            vm.runSync()
+        }
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scheme = MaterialTheme.colorScheme
@@ -104,15 +125,16 @@ fun AccessCard(vm: AppViewModel) {
         return
     }
     val id = status?.vaultId ?: vm.prefs.vaultId ?: ""
-    val payLink = status?.payUrl?.let { "$it${if (it.contains('?')) "&" else "?"}v=${android.net.Uri.encode(id)}" }
+    val payLink = status?.payLink ?: status?.payUrl?.let { "$it${if (it.contains('?')) "&" else "?"}v=${android.net.Uri.encode(id)}" }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.medium)).background(scheme.tertiaryContainer).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(tr("Menunggu aktivasi", "Awaiting activation"), style = MaterialTheme.typography.titleSmall, color = scheme.onTertiaryContainer)
         Text(tr("Server ini berbayar. Sinkron dijeda sampai vault-mu diaktifkan. Aplikasi tetap bisa dipakai offline dan datamu aman di HP.", "This server is paid. Sync is paused until your vault is activated. The app still works offline and your data is safe on the phone."), style = MaterialTheme.typography.bodySmall, color = scheme.onTertiaryContainer)
+        status?.deleteAt?.let { Text(tr("Data di server dihapus pada ${accessDate(it, en)} kalau belum diperpanjang. Data di HP ini tidak ikut terhapus.", "Data on the server is deleted on ${accessDate(it, en)} unless you renew. Data on this phone stays."), style = MaterialTheme.typography.bodySmall, color = scheme.onTertiaryContainer) }
         Text(tr("ID vault", "Vault ID"), style = MaterialTheme.typography.labelSmall, color = scheme.onTertiaryContainer)
         Text(id, style = MaterialTheme.typography.bodyMedium, color = scheme.onTertiaryContainer)
         if (payLink != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(payLink, 140.dp) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (payLink != null) AppButton(tr("Buka halaman bayar", "Open payment page"), { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(payLink))) } }, size = BtnSize.S)
+            if (payLink != null) AppButton(tr("Buka halaman bayar", "Open payment page"), { vm.openPayment(context, payLink) }, size = BtnSize.S)
             AppButton(tr("Salin ID", "Copy ID"), { clipboard.setText(androidx.compose.ui.text.AnnotatedString(id)); vm.say(copied) }, style = BtnStyle.Outlined, size = BtnSize.S)
             AppButton(tr("Periksa lagi", "Check again"), { vm.runSync() }, style = BtnStyle.Text, size = BtnSize.S)
         }

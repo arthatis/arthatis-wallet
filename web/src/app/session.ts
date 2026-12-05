@@ -15,7 +15,8 @@ const listeners = new Set<() => void>();
 export const onChange = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); };
 const emit = () => listeners.forEach((fn) => fn());
 
-export interface VaultInfo { isAdmin: boolean; active: boolean; activationRequired: boolean; activeUntil: number | null; payUrl: string | null }
+/** Hosted access as the server sees it; `inGrace`: past `activeUntil`, still syncing until `graceUntil`. `deleteAt`: once stopped, when the server deletes the data. */
+export interface VaultInfo { isAdmin: boolean; active: boolean; activationRequired: boolean; activeUntil: number | null; payUrl: string | null; inGrace?: boolean; graceUntil?: number | null; deleteAt?: number | null }
 
 class Session {
   info: VaultInfo | null = null;
@@ -93,9 +94,11 @@ class Session {
     await wipe(); emit();
   }
 
+  private infoAt = 0;
+
   async loadInfo() {
     if (DEMO) { this.info = { isAdmin: false, active: true, activationRequired: false, activeUntil: null, payUrl: null }; return; }
-    try { this.info = await this.api.call<VaultInfo>("GET", "/v1/vault"); this.blocked = this.info.active ? null : "payment_required"; emit(); } catch { /* offline */ }
+    try { this.info = await this.api.call<VaultInfo>("GET", "/v1/vault"); this.infoAt = Date.now(); this.blocked = this.info.active ? null : "payment_required"; emit(); } catch { /* offline */ }
   }
 
   // --- Sync ---------------------------------------------------------------------------------
@@ -120,7 +123,11 @@ class Session {
         this.cursor = res.cursor;
         if (!res.more && ![...this.rows.values()].some((r) => r.dirty)) break;
       }
-      this.online = true; this.blocked = null; await this.persist(); emit(); return true;
+      // After a payment (was blocked) or now and then, refresh the access info so dates and the grace warning are current.
+      const wasBlocked = this.blocked !== null;
+      this.online = true; this.blocked = null; await this.persist(); emit();
+      if (this.info?.activationRequired && (wasBlocked || Date.now() - this.infoAt > 30 * 60_000)) void this.loadInfo();
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { await this.logout(false); return false; }
       if (e instanceof ApiError && (e.status === 402 || e.status === 403)) {

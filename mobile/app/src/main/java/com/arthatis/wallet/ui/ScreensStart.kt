@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -241,11 +242,20 @@ fun RestoreScreen(vm: AppViewModel, pickBackup: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val base = if (mode == ServerMode.Hosted) HOSTED_URL else url.trim().trimEnd('/')
+    // A recovery link opened on this phone fills in the code (and the server, when it isn't wallet.arthatis.com).
+    val prefill by vm.recoveryPrefill.collectAsState()
+    LaunchedEffect(prefill) {
+        prefill?.let { p ->
+            token = p.code
+            if (p.server != null && p.server != HOSTED_URL) { mode = ServerMode.Private; url = p.server } else mode = ServerMode.Hosted
+            vm.takeRecoveryPrefill()
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Pulihkan akun", "Restore account"), onBack = { vm.back() })
         Page {
             Ollie(Pose.Mail, 96.dp, Modifier.align(Alignment.CenterHorizontally))
-            Body(tr("Pulihkan dari file cadangan, atau dari servermu dengan tautan email dan recovery key.", "Restore from a backup file, or from your server with an email link and your recovery key."))
+            Body(tr("Pulihkan dari file cadangan, atau dari servermu dengan kode dari email dan recovery key.", "Restore from a backup file, or from your server with the code from your email and your recovery key."))
             AppButton(tr("Pilih file .arthatis", "Choose .arthatis file"), pickBackup, Modifier.fillMaxWidth(), style = BtnStyle.Tonal)
             SectionTitle(tr("Dari server", "From a server"))
             ChipRow {
@@ -254,7 +264,7 @@ fun RestoreScreen(vm: AppViewModel, pickBackup: () -> Unit) {
             }
             if (mode == ServerMode.Private) AppTextField(url, { url = it }, tr("URL server", "Server URL"), keyboard = KeyboardType.Uri)
             AppTextField(email, { email = it }, "Email", keyboard = KeyboardType.Email, supporting = tr("Email yang kamu daftarkan untuk pemulihan.", "The email you registered for recovery."))
-            AppButton(if (sent) tr("Kirim ulang tautan", "Resend link") else tr("Kirim tautan pemulihan", "Send recovery link"), {
+            AppButton(if (sent) tr("Kirim ulang kode", "Resend code") else tr("Kirim kode pemulihan", "Send recovery code"), {
                 scope.launch {
                     busy = true; failed = false
                     val http = com.arthatis.wallet.net.Http({ base }, { null })
@@ -264,12 +274,12 @@ fun RestoreScreen(vm: AppViewModel, pickBackup: () -> Unit) {
                     failed = !sent; busy = false
                 }
             }, Modifier.fillMaxWidth(), style = BtnStyle.Outlined, enabled = email.contains('@') && base.isNotBlank(), loading = busy)
-            if (sent) Hint(tr("Jika email terdaftar, tautan dikirim. Salin kode setelah “#token=” di tautan itu.", "If the email is registered, a link was sent. Copy the code after “#token=”."))
-            AppTextField(token, { token = it }, tr("Kode dari tautan email", "Code from the email link"))
+            if (sent) Hint(tr("Jika email terdaftar, kode sudah dikirim.", "If the email is registered, a code is on its way."))
+            AppTextField(token, { token = it }, tr("Kode pemulihan", "Recovery code"), placeholder = "XXXX-XXXX-XXXX-XXXX-XXXX")
             AppTextField(key, { key = it }, "Recovery key", supporting = tr("Delapan kelompok empat huruf, contoh ABCD-EFGH-…", "Eight groups of four letters, e.g. ABCD-EFGH-…"))
             if (failed) Text(tr("Pemulihan gagal. Periksa kode dan recovery key.", "Restore failed. Check the code and recovery key."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             AppButton(tr("Pulihkan", "Restore"), {
-                scope.launch { busy = true; failed = !vm.restoreFromServer(mode, url.trim().trimEnd('/'), token, key); busy = false }
+                scope.launch { busy = true; failed = !vm.restoreFromServer(mode, url.trim().trimEnd('/'), com.arthatis.wallet.core.parseRecoveryCode(token), key); busy = false }
             }, Modifier.fillMaxWidth(), enabled = token.isNotBlank() && key.isNotBlank(), loading = busy)
         }
     }

@@ -39,7 +39,7 @@ Three parts with different needs. Only the **server** decides your hosting.
 | **Process** | **One long-running instance.** SQLite is one file with one writer; the registration limiter lives in memory and vault cleanup uses a timer. Do not run several replicas. |
 | **Network** | Serve it over **HTTPS** (release builds refuse HTTP; the web needs a secure context). Put a TLS reverse proxy (Caddy, nginx, Traefik) in front of port `8787`. Outbound: SMTP (optional), Ollama (optional). |
 | **Resources** | Small: 1 vCPU and 512 MB RAM are enough for tens to hundreds of users. |
-| **Configuration** | `server/.env.example`: `SMTP_*` (recovery email), `REGISTRATION_MODE`, `OLLAMA_URL` (server AI), `CORS_ORIGIN`, and for a paid server `REQUIRE_ACTIVATION`, `PAY_URL`, `ADMIN_API_TOKEN`. |
+| **Configuration** | `server/.env.example`: `SMTP_*` (recovery email), `REGISTRATION_MODE`, `OLLAMA_URL` (server AI), `CORS_ORIGIN`, and for a paid server `REQUIRE_ACTIVATION`, `PAY_URL`, `ADMIN_API_TOKEN`, `GRACE_DAYS`, `RETENTION_DAYS`. |
 
 ### Web (`web/`)
 

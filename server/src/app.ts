@@ -7,8 +7,8 @@ import { adminRoutes } from "./routes/admin.ts";
 import { aiRoutes } from "./routes/ai.ts";
 import { groupRoutes, inviteRoutes } from "./routes/groups.ts";
 import { identityRoutes } from "./routes/identity.ts";
+import { contactMail } from "./email.ts";
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
@@ -29,8 +29,7 @@ export function createApp(deps: AppDeps) {
     try {
       await deps.mailer({
         to: deps.contactTo,
-        subject: `Kontak Arthatis dari ${body.name}`,
-        html: `<p><b>${esc(body.name)}</b> (${esc(body.email)})</p><p>${esc(body.message).replace(/\n/g, "<br>")}</p>`,
+        ...contactMail(body),
       });
     } catch {
       return c.json({ error: "mail_failed" }, 502);

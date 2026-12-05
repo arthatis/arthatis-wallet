@@ -19,6 +19,7 @@ export function deleteVault(db: Db, vaultId: string) {
     db.prepare("DELETE FROM group_members WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM records WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM magic_links WHERE vault_id = ?").run(vaultId);
+    db.prepare("DELETE FROM vault_notices WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM link_sessions WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM devices WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM vaults WHERE id = ?").run(vaultId);

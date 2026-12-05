@@ -73,6 +73,9 @@ fun SecurityScreen(vm: AppViewModel) {
     fun message(code: String) = when (code) { "resend_cooldown" -> errCooldown; "mail_not_configured" -> errNoMail; "wrong_code" -> errWrong; "too_many_attempts" -> errLocked; "email_in_use" -> errTaken; "no_pending_code" -> errExpired; else -> errGeneric }
     fun reload() { scope.launch { sessions = if (settings.connected) runCatching { vm.vault.webSessions() }.getOrNull() else emptyList() } }
     LaunchedEffect(settings.connected) { reload() }
+    // Paid (hosted) servers: the vault ID and paid-until date are always here, so the user can renew before it runs out.
+    var status by remember { mutableStateOf<com.arthatis.wallet.sync.VaultStatus?>(null) }
+    LaunchedEffect(settings.connected) { status = if (settings.connected) vm.vault.status() else null }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Keamanan & enkripsi", "Security & encryption"), onBack = { vm.back() })
         Page {
@@ -87,6 +90,7 @@ fun SecurityScreen(vm: AppViewModel) {
                     if (!settings.recoveryCreated) Hint(tr("Belum dibuat. Tanpa recovery key, data tidak bisa dipulihkan di HP baru.", "Not created yet. Without a recovery key, data can't be restored on a new phone."))
                 }
             }
+            status?.takeIf { it.activationRequired }?.let { st -> SubscriptionCard(vm, st) }
             if (settings.connected) {
                 SectionTitle(tr("Sesi web aktif", "Active web sessions"))
                 val list = sessions
@@ -322,5 +326,43 @@ fun ImportPreviewScreen(vm: AppViewModel) {
     }
     if (confirmReplace) ConfirmDialog(tr("Ganti semua data?", "Replace all data?"), tr("Data lama di perangkat ini dihapus dan tidak bisa dikembalikan.", "The old data on this device is deleted and can't be recovered."), tr("Ganti", "Replace"), { confirmReplace = false }) {
         confirmReplace = false; scope.launch { vm.applyImport(true); vm.reset(Route.Main); vm.say(done) }
+    }
+}
+
+/** A date on the hosted access cards, e.g. "5 Jan 2027". */
+fun accessDate(ms: Long, en: Boolean): String =
+    java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(java.util.Locale.forLanguageTag(if (en) "en-GB" else "id-ID"))
+        .format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()))
+
+/** Hosted access: paid-until date, the vault ID to pay for, and a renew button. Paying again adds time to the same vault. */
+@Composable
+private fun SubscriptionCard(vm: AppViewModel, st: com.arthatis.wallet.sync.VaultStatus) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val copied = tr("ID vault disalin.", "Vault ID copied.")
+    val en = vm.prefs.language == "en"
+    val until = st.activeUntil?.let { accessDate(it, en) }
+    AppCard(padding = 20.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("Akses hosted", "Hosted access"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                when {
+                    st.inGrace && st.graceUntil != null -> tr("Habis $until · sinkron berhenti ${accessDate(st.graceUntil, en)}", "Ended $until · sync stops ${accessDate(st.graceUntil, en)}")
+                    st.active && until != null -> tr("Aktif sampai $until", "Active until $until")
+                    st.active -> tr("Aktif", "Active")
+                    until != null -> tr("Berakhir $until", "Ended $until")
+                    else -> tr("Belum aktif", "Not active yet")
+                },
+                style = MaterialTheme.typography.bodyLarge, color = if (st.active && !st.inGrace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+            st.deleteAt?.let { Hint(tr("Data di server dihapus pada ${accessDate(it, en)} kalau belum diperpanjang. Data di HP ini tidak ikut terhapus.", "Data on the server is deleted on ${accessDate(it, en)} unless you renew. Data on this phone stays.")) }
+            Hint(tr("Perpanjang kapan saja dengan membayar untuk ID vault ini; masa aktifnya bertambah.", "Renew any time by paying for this vault ID; the time is added on."))
+            Text(tr("ID vault", "Vault ID"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(st.vaultId, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                st.payLink?.let { link -> AppButton(if (st.active) tr("Perpanjang", "Renew") else tr("Bayar", "Pay"), { vm.openPayment(context, link) }, size = BtnSize.S) }
+                AppButton(tr("Salin ID", "Copy ID"), { clipboard.setText(androidx.compose.ui.text.AnnotatedString(st.vaultId)); vm.say(copied) }, style = BtnStyle.Outlined, size = BtnSize.S)
+            }
+        }
     }
 }

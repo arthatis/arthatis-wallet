@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { requireAuth, type AppDeps, type HonoEnv } from "../context.ts";
+import { DAY } from "../access.ts";
 import { activateSchema, adminSettingsSchema, allowlistAddSchema } from "../schemas.ts";
 import { deleteVault } from "../purge.ts";
 
@@ -120,7 +121,8 @@ export function adminRoutes(deps: AppDeps) {
 
   app.post("/vaults/:id/deactivate", (c) => {
     const t = target(c); if (!t) return c.json({ error: "not_found" }, 404);
-    db.prepare("UPDATE vaults SET active_until = ? WHERE id = ?").run(deps.now(), t.id);
+    // Ends access now: the paid-until date is set back by the grace period, so no grace applies (e.g. a refund).
+    db.prepare("UPDATE vaults SET active_until = ? WHERE id = ?").run(deps.now() - deps.policy.graceDays * DAY, t.id);
     return c.json({ ok: true });
   });
 

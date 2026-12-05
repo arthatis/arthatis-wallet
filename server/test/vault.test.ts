@@ -146,7 +146,7 @@ describe("optional email recovery", () => {
   /** Attaches and verifies an email the way the phone does: PUT, read the mailed code, POST it back. */
   const attach = async (ctx: ReturnType<typeof makeApp>, token: string, email: string) => {
     await ctx.call("PUT", "/v1/vault/email", { token, body: { email } });
-    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.html)![1]!;
+    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.text!)![1]!;
     return { code, verify: (c = code) => ctx.call("POST", "/v1/vault/email/verify", { token, body: { code: c } }) };
   };
 
@@ -203,14 +203,19 @@ describe("optional email recovery", () => {
     await ctx.call("POST", "/v1/recovery/request", { body: { email: "randi@example.com" } });
     const mail = ctx.mails.at(-1)!;
     expect(mail.subject).toContain("Pulihkan");
-    const token = /token=([\w-]+)/.exec(mail.html)![1]!;
+    // The mail carries a grouped code and a link with the same code; Ollie rides along as an inline image.
+    const token = /\b([A-Z2-9]{4}(?:-[A-Z2-9]{4}){4})\b/.exec(mail.text!)![1]!;
+    expect(mail.html).toContain(`/auth/recover#code=${token}`);
+    expect(mail.html).toContain("cid:ollie@arthatis");
 
     // cooldown: a second request within 60s sends no second mail
     const count = ctx.mails.length;
     await ctx.call("POST", "/v1/recovery/request", { body: { email: "randi@example.com" } });
     expect(ctx.mails).toHaveLength(count);
 
-    const ok = await ctx.call("POST", "/v1/recovery/verify", { body: { token, label: "HP baru" } });
+    // Typed by hand: lower case and spaces instead of dashes still match.
+    const typed = token.toLowerCase().replace(/-/g, " ");
+    const ok = await ctx.call("POST", "/v1/recovery/verify", { body: { token: typed, label: "HP baru" } });
     expect(ok.json).toMatchObject({ vaultId: phone.vaultId, recoveryBlob: "d3JhcHBlZA==" });
     expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token, label: "HP baru" } })).status).toBe(400);
   });
