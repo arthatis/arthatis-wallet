@@ -294,13 +294,11 @@ fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
             AppTextField(name, { name = it }, tr("Nama dompet", "Wallet name"), supporting = tr("Contoh: Wise, Jenius, Celengan.", "Example: Wise, Jenius, Piggy bank."))
             FieldLabel(tr("Tipe", "Type"))
             ChipRow { listOf(WalletKind.biasa, WalletKind.investasi, WalletKind.kartu).forEach { k -> AppChip(walletKindLabel(k), kind == k, { if (existing == null) { kind = k; if (icon == "wallet" || icon == "trending" || icon == "card") icon = legacyIcon(k) } }, enabled = existing == null) } }
-            if (existing != null) Hint(tr("Tipe dan mata uang tidak bisa diubah setelah dompet dibuat.", "Type and currency can't be changed once the wallet is created."))
             if (kind == WalletKind.kartu) Hint(tr("Limit kartu bukan uangmu: saldo kartu 0 bila tidak dipakai dan minus (utang) bila dipakai. Utangnya mengurangi total saldo di Beranda.", "A card's limit isn't your money: the card is 0 when unused and negative (debt) when used. The debt reduces the total balance on Home."))
-            if (kind == WalletKind.investasi) Hint(tr("Ikut dihitung di total saldo, dan tampil terpisah di rinciannya.", "Counted in the total balance and shown separately in its breakdown."))
+            if (kind == WalletKind.investasi) Hint(tr("Ikut dihitung di total saldo.", "Counted in the total balance."))
             WalletStyleFields(icon, { icon = it }, color, { color = it })
             FieldLabel(tr("Mata uang", "Currency"))
             ChipRow { supportedCurrencies.forEach { c -> AppChip("${c.code} ${c.symbol}", currency == c.code, { if (existing == null) currency = c.code }, enabled = existing == null) } }
-            if (existing == null) Hint(tr("1 dompet hanya 1 mata uang — tidak bisa diubah setelah dompet dibuat.", "1 wallet holds 1 currency — it can't be changed once the wallet is created."))
             if (kind == WalletKind.kartu) {
                 AmountField(opening, { opening = it }, currency, tr("Tagihan saat ini (opsional)", "Current bill (optional)"), supporting = tr("Utang kartu yang sudah ada sebelum mulai mencatat. Bukan pengeluaran baru.", "Debt the card already had before you started tracking. Not a new expense."))
                 AmountField(limit, { limit = it }, currency, tr("Limit (opsional)", "Limit (optional)"), supporting = tr("Hanya info sisa limit; tidak pernah dihitung sebagai saldo.", "Only for the remaining limit; never counted as a balance."))
