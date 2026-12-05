@@ -2,6 +2,12 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.2.1] — pre-release
+
+- **The amount keypad works like a calculator with two lines.** A smaller, right-aligned line above the amount shows the calculation as you type it (`25.000 + 12.000 × 2 +`); the big line shows the result. Long calculations scroll to the newest key. An operator still waiting for its next number is ignored, so the amount shown is the amount saved (before, `25000+` turned red and couldn't be saved).
+- **The keypad's `k` key is gone**; use 000 for thousands. Chat AI still understands `45k`.
+- **The Quick entry field is gone** from Add transaction; for typing a transaction as text, use Chat AI. The amount is larger (48 sp) and steps down only when a long amount wouldn't fit on one line.
+
 ## [0.2.0] — pre-release
 
 - **Profile photo.** One photo per person (256 px, cropped square), picked from the system photo picker on the phone or a file on the web. It shows on your profile and as your face in every shared wallet you're in. Tap the photo to zoom; the camera badge changes it.

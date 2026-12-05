@@ -2,6 +2,9 @@ package com.arthatis.wallet.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.arthatis.wallet.AppViewModel
 import com.arthatis.wallet.Route
 import com.arthatis.wallet.core.CategoryRef
@@ -66,11 +69,10 @@ import java.time.ZoneOffset
 @Composable
 private fun Keypad(currency: String, onKey: (String) -> Unit) {
     val info = com.arthatis.wallet.core.currencyInfo(currency)
-    // Every currency gets a decimal key labelled with its own mark; IDR also keeps the 45k shortcut on an extra row.
+    // Every currency gets a decimal key labelled with its own mark. No `k` key: 000 covers thousands (quick entry still reads `45k`).
     val rows = buildList {
         add(listOf("7", "8", "9", "⌫")); add(listOf("4", "5", "6", "+")); add(listOf("1", "2", "3", "−"))
         add(listOf(info.decimal.toString(), "0", "000", "×"))
-        if (currency == "IDR") add(listOf("k", "", "", ""))
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { row ->
@@ -79,7 +81,7 @@ private fun Keypad(currency: String, onKey: (String) -> Unit) {
                     if (key.isEmpty()) { Box(Modifier.weight(1f).height(52.dp)); return@forEach }
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(Radius.medium))
-                            .background(if (key in listOf("+", "−", "×", "⌫", "k", info.decimal.toString())) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .background(if (key in listOf("+", "−", "×", "⌫", info.decimal.toString())) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { onKey(key) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -93,7 +95,7 @@ private fun Keypad(currency: String, onKey: (String) -> Unit) {
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-/** M05: amount keypad, category, wallet, date, note — plus quick text, recurring, and receipt scan. Also edits an existing entry. */
+/** M05: amount keypad, category, wallet, date, note — plus recurring and receipt scan. Also edits an existing entry. */
 @Composable
 fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
     val ledger by vm.ledger.collectAsState()
@@ -113,14 +115,14 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
     var walletId by remember { mutableStateOf(existing?.walletId ?: route.walletId ?: wallets.firstOrNull()?.id) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var date by remember { mutableStateOf(existing?.occurredAt?.let { epochMillis(dayOf(it)) } ?: epochMillis(LocalDate.now(ZoneOffset.UTC))) }
-    var quick by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf(false) }
     var freq by remember { mutableStateOf(Frequency.monthly) }
     var remind by remember { mutableStateOf(true) }
     var confirmDelete by remember { mutableStateOf(false) }
     val wallet = ledger.wallet(walletId)
     val currency = wallet?.currency ?: "IDR"
-    val value = evaluateExpression(expr.replace('×', '*').replace('−', '-'))
+    // Like a calculator's "=": an operator still waiting for its next number is ignored, so what is shown is what is saved.
+    val value = com.arthatis.wallet.core.runningValue(expr)
     val minor = value?.let { runCatching { toMinor(it, currency) }.getOrNull() }
     // Transfer math (used only when kind is transfer; the same rules as the former transfer screen).
         val to = ledger.wallet(toWalletId)
@@ -156,19 +158,7 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
             else -> expr + k
         }
     }
-    var quickBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    fun applyQuick() {
-        scope.launch {
-            quickBusy = true
-            val draft = vm.quickDraft(quick)
-            quickBusy = false
-            if (draft != null && draft.kind != EntryKind.transfer) {
-                kind = draft.kind; categoryId = draft.categoryId; subCategoryId = null; draft.walletId?.let { walletId = it }
-                expr = toMajor(draft.amountMinor, ledger.wallet(draft.walletId ?: walletId)?.currency ?: currency).toPlainString(); note = quick
-            }
-        }
-    }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(if (existing == null) tr("Tambah transaksi", "Add transaction") else tr("Ubah transaksi", "Edit transaction"), onBack = { vm.back() }, actions = {
@@ -182,9 +172,19 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
                 AppChip(tr("Transfer", "Transfer"), kind == EntryKind.transfer, { kind = EntryKind.transfer; categoryId = null; subCategoryId = null }, leading = Icons.Rounded.SwapHoriz)
             }
             val typedPlain = expr.isNotEmpty() && expr.all { it.isDigit() || it == '.' }
-            Text(if (typedPlain) com.arthatis.wallet.core.currencyInfo(currency).symbol + com.arthatis.wallet.core.displayAmount(expr, currency).text else minor?.let { formatMinor(it, currency) } ?: com.arthatis.wallet.core.displayAmount(expr, currency).text.ifBlank { formatMinor(0, currency) }, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineLarge, color = if (minor == null && expr.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+            // Calculator: the smaller upper line (right-aligned) shows the calculation as typed, the big line its result.
+            // The upper line keeps its height when empty so the amount doesn't jump, and scrolls to the newest key when long.
+            val calculating = com.arthatis.wallet.core.isCalculation(expr)
+            val exprScroll = rememberScrollState()
+            LaunchedEffect(exprScroll) { snapshotFlow { exprScroll.maxValue }.collect { exprScroll.scrollTo(it) } }
+            Row(Modifier.fillMaxWidth().horizontalScroll(exprScroll), horizontalArrangement = Arrangement.End) {
+                Text(if (calculating) com.arthatis.wallet.core.formatExpression(expr, currency) else "", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            }
+            val amountText = if (typedPlain) com.arthatis.wallet.core.currencyInfo(currency).symbol + com.arthatis.wallet.core.displayAmount(expr, currency).text else minor?.let { formatMinor(it, currency) } ?: com.arthatis.wallet.core.displayAmount(expr, currency).text.ifBlank { formatMinor(0, currency) }
+            // The amount is the screen's main number: large, stepping down only when a long amount wouldn't fit on one line.
+            val amountSize = when { amountText.length <= 12 -> 48; amountText.length <= 15 -> 40; else -> 32 }
+            Text(amountText, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = amountSize.sp, lineHeight = (amountSize + 8).sp), maxLines = 1, softWrap = false, color = if (minor == null && expr.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
             Hint(tr("Nominal", "Amount"), Modifier.fillMaxWidth())
-            if (existing == null) AppTextField(quick, { quick = it }, tr("Ketik cepat", "Quick entry"), supporting = tr("Ketik “bakso 25k” — AI akan isi sisanya.", "Type “lunch 25k” — AI fills in the rest."), trailing = { if (quickBusy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else AppIconButton(Icons.Rounded.AutoAwesome, { applyQuick() }, description = tr("Isi otomatis", "Autofill")) })
             Keypad(currency, ::key)
             FieldLabel(tr("Kategori", "Category"))
             CategoryPicker(ledger, kind, categoryId, subCategoryId, { categoryId = it }, { subCategoryId = it })

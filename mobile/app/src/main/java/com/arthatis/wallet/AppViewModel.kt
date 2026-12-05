@@ -425,10 +425,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun nanoStatus() = graph.chat.nanoStatus()
     fun nanoDetail() = graph.chat.nanoDetail
 
-    /** Quick-entry text → draft, through the same engines as chat. */
-    suspend fun quickDraft(text: String): ChatDraft? =
-        (graph.chat.reply(text, ledger.value, rates.value, ledger.value.profile?.primaryCurrency ?: "IDR") as? ChatReply.Draft)?.draft
-
     /** OCR text → receipt lines, through the same engines as chat (parser fallback). */
     suspend fun readReceipt(ocr: String): com.arthatis.wallet.ai.ChatEngine.ReceiptRead =
         graph.chat.readReceipt(ocr, ledger.value, ledger.value.profile?.primaryCurrency ?: "IDR")

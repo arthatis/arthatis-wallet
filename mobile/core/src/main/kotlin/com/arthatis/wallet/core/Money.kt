@@ -130,6 +130,33 @@ fun evaluateExpression(raw: String): BigDecimal? {
     }
 }
 
+private val keypadOperators = setOf('+', '−', '×', '-', '*')
+
+/** True when the keypad text holds a calculation (an operator after the first character), not just one number. */
+fun isCalculation(raw: String): Boolean = raw.drop(1).any { it in keypadOperators }
+
+/**
+ * The calculator's upper line: the keypad text with thousands separators and spaced operators, `25.000 + 12.000 × 2`.
+ * A sign right after another operator (or at the start) stays attached to its number: `5 + −3`.
+ */
+fun formatExpression(raw: String, currency: String): String {
+    val text = displayAmount(raw, currency).text.replace('-', '−').replace('*', '×')
+    val out = StringBuilder()
+    for ((i, c) in text.withIndex()) {
+        val operator = c in keypadOperators
+        val unary = operator && (i == 0 || text[i - 1] in keypadOperators)
+        if (operator && !unary) out.append(' ').append(c).append(' ') else out.append(c)
+    }
+    return out.toString().trimEnd()
+}
+
+/**
+ * The calculator's main line while typing: the value of the keypad text, ignoring an operator or decimal mark still
+ * waiting for its next digit (`25000+` shows 25.000). Null when the text is empty or invalid (e.g. a division by zero).
+ */
+fun runningValue(raw: String): BigDecimal? =
+    evaluateExpression(raw.trimEnd { it in keypadOperators || it == '.' }.replace('×', '*').replace('−', '-'))
+
 private class Parser(private val input: String) {
     private var index = 0
 

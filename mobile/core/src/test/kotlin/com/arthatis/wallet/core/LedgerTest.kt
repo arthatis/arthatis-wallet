@@ -79,6 +79,23 @@ class LedgerTest {
         assertEquals(BigDecimal("32000"), evaluateExpression("12rb+20rb"))
         assertNull(evaluateExpression("1/0"))
     }
+
+    @Test fun calculatorLines() {
+        assertEquals("25.000 + 12.000 × 2", formatExpression("25000+12000×2", "IDR"))
+        assertEquals("1,500.25 − 20", formatExpression("1500.25−20", "USD"))
+        assertEquals("45k +", formatExpression("45k+", "IDR"))
+        assertEquals("5 + −3", formatExpression("5+−3", "IDR"))
+        assertEquals("−5", formatExpression("−5", "IDR"))
+        assertEquals(true, isCalculation("25000+1"))
+        assertEquals(false, isCalculation("25000"))
+        assertEquals(false, isCalculation("−5"))
+        assertEquals(BigDecimal("49000"), runningValue("25000+12000×2"))
+        assertEquals(BigDecimal("25000"), runningValue("25000+"))
+        assertEquals(BigDecimal("12"), runningValue("12."))
+        assertEquals(BigDecimal("45000"), runningValue("45k−"))
+        assertNull(runningValue(""))
+        assertNull(runningValue("−"))
+    }
 }
 
 class ChatTest {
