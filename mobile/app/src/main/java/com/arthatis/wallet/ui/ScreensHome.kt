@@ -157,15 +157,6 @@ fun HomeScreen(vm: AppViewModel) {
     val (from, until) = monthBounds(today)
     val flow = periodFlow(ledger.liveTxs, ledger.liveWallets.associateBy { it.id }, currency, rates, from, until)
     val total = totalBalance(ledger.liveWallets, ledger.txs, currency, rates)
-    val cash = com.arthatis.wallet.core.cashTotal(ledger.liveWallets, ledger.txs, currency, rates)
-    val invested = com.arthatis.wallet.core.investmentTotal(ledger.liveWallets, ledger.txs, currency, rates)?.takeIf { it != 0L }
-    val debt = com.arthatis.wallet.core.creditTotal(ledger.liveWallets, ledger.txs, currency, rates)?.takeIf { it != 0L }
-    // Breakdown under the net worth; only shown when there is more than cash.
-    val extras = if (invested == null && debt == null) "" else listOfNotNull(
-        cash?.let { tr("Kas ${formatCompact(it, currency)}", "Cash ${formatCompact(it, currency)}") },
-        invested?.let { tr("Investasi ${formatCompact(it, currency)}", "Investments ${formatCompact(it, currency)}") },
-        debt?.let { tr("Kartu kredit ${formatCompact(it, currency)}", "Credit cards ${formatCompact(it, currency)}") },
-    ).joinToString(" · ")
     var filter by remember { mutableStateOf(0) }
     var dialOpen by remember { mutableStateOf(false) }
 
@@ -201,7 +192,7 @@ fun HomeScreen(vm: AppViewModel) {
             }
             BalanceHero(
                 total = total?.let { formatMinor(it, currency) } ?: "—",
-                subtitle = if (total == null) tr("Kurs belum tersedia. Ketuk Pengaturan → Mata uang & kurs.", "Rates unavailable. Open Settings → Currency & rates.") else extras,
+                subtitle = if (total == null) tr("Kurs belum tersedia. Ketuk Pengaturan → Mata uang & kurs.", "Rates unavailable. Open Settings → Currency & rates.") else null,
                 statusChip = chip,
                 incomeLabel = tr("Masuk", "Income"), income = flow?.let { formatMinor(it.incomeMinor, currency, Sign.Plus) } ?: "—",
                 expenseLabel = tr("Keluar", "Expense"), expense = flow?.let { formatMinor(it.expenseMinor, currency, Sign.Minus) } ?: "—",
@@ -312,7 +303,6 @@ fun WalletDetailScreen(vm: AppViewModel, id: String) {
             }
             SectionTitle(tr("Transaksi ${wallet.name}", "${wallet.name} transactions"))
             if (txs.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada transaksi", "No transactions yet"), tr("Transaksi di dompet ini akan muncul di sini.", "Transactions in this wallet will show up here."), ollieSize = 96.dp) else TxList(txs, ledger, vm)
-            Hint(tr("Mata uang dompet tidak bisa diubah setelah dibuat. Hapus dompet ada di Ubah dompet.", "A wallet's currency can't be changed after it's created. Delete is in Edit wallet."))
         }
     }
         // One FAB for both actions, like Home.

@@ -1,7 +1,7 @@
 import * as C from "./crypto";
 import { barChart, donut, lineChart } from "./charts";
 import {
-  ENTITY, Rates, balance, buildTransfer, editTransfer, evaluate, evaluateAmount, amountText, WALLET_ICONS, WALLET_COLORS, walletIconKey, investmentTotal, creditTotal, cashTotal, formatCompact, compactOf, flow, formatMinor, live, monthRange, newId, pairKey, spendByCategory, toCsv, toMinor, totalBalance, dayStart,
+  ENTITY, Rates, balance, buildTransfer, editTransfer, evaluate, evaluateAmount, amountText, WALLET_ICONS, WALLET_COLORS, walletIconKey, formatCompact, compactOf, flow, formatMinor, live, monthRange, newId, pairKey, spendByCategory, toCsv, toMinor, totalBalance, dayStart,
   CURRENCIES, csvToArchive, reconcileCsv, type ArchiveData, type Category, type EntryKind, type Frequency, type Ledger, type Recurring, type Tx, type Wallet, type WalletKind,
 } from "./model";
 import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIconName, categoryLabel, categoryWrites, rootCategories, rootEdit, subCategories, type CategoryIcon } from "./categories";
@@ -81,12 +81,10 @@ export function dashboard(c: Ctx): string {
   const now = new Date(); const [ms, me] = monthRange(now.getUTCFullYear(), now.getUTCMonth());
   const total = totalBalance(l, currency, rates); const f = flow(l, currency, rates, ms, me);
   const wallets = live(l.wallets); const fmt = (n: number) => formatMinor(n, currency);
-  const inv = investmentTotal(l, currency, rates), debt = creditTotal(l, currency, rates), cash = cashTotal(l, currency, rates);
-  const extras = inv || debt ? [cash !== null ? `${t("Kas", "Cash")} ${formatCompact(cash, currency)}` : "", inv ? `${t("Investasi", "Investments")} ${formatCompact(inv, currency)}` : "", debt ? `${t("Kartu kredit", "Credit cards")} ${formatCompact(debt, currency)}` : ""].filter(Boolean).join(" · ") : "";
   return `<div class="stack">
   <div class="grid cols-top">
     <div class="hero"><div style="display:flex;justify-content:space-between;align-items:center"><span class="small">${t("Total saldo", "Total balance")}</span><span class="pill" style="background:var(--surfaceContainerLowest);color:var(--onSurface)"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span></div>
-      <div class="big">${total === null ? "—" : amt(fmt(total))}</div><span class="small">${t(`${wallets.length} dompet · dalam ${currency}`, `${wallets.length} wallets · in ${currency}`)}${extras ? `<br>${esc(extras)}` : ""}</span><hr>
+      <div class="big">${total === null ? "—" : amt(fmt(total))}</div><hr>
       <div class="stats"><div><div class="small">${t("Masuk", "Income")}</div><div class="income">${amt(formatMinor(f.income, currency, "plus"))}</div></div><div><div class="small">${t("Keluar", "Expense")}</div><div class="expense">${amt(formatMinor(f.expense, currency, "minus"))}</div></div></div></div>
     ${sharedCard(c)}
   </div>
