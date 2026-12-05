@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { purgeUnactivated } from "../src/purge.ts";
+import { runLifecycle } from "../src/lifecycle.ts";
+import { DAY } from "../src/access.ts";
 import { makeApp, rec } from "./helpers.ts";
 
 // every registration is a new device key: one key may register only one vault
@@ -51,7 +53,7 @@ describe("registration modes", () => {
     expect((await reg(ctx, { email: "stranger@example.com", emailCode: "123456" })).json.error).toBe("email_not_allowed");
 
     await ctx.call("POST", "/v1/register/email", { body: { email: "sinta@example.com" } });
-    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.html)![1]!;
+    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.text!)![1]!;
     expect((await reg(ctx, { email: "sinta@example.com", emailCode: code === "000000" ? "111111" : "000000" })).json.error).toBe("wrong_code");
     const ok = await reg(ctx, { email: "sinta@example.com", emailCode: code });
     expect(ok.status).toBe(201);
@@ -96,14 +98,57 @@ describe("activation (hosted)", () => {
     expect((await ctx.call("GET", "/v1/vault", { token: user.token })).json).toMatchObject({ active: true, activeUntil: until });
     expect((await svc(ctx, "GET", "/v1/admin/vaults/by-ref/cust_42")).json.vaults).toHaveLength(1);
 
+    // late: sync keeps working through the 3-day grace period, and the status says so
     ctx.clock.t = until + 1;
+    expect((await ctx.call("POST", "/v1/sync", { token: user.token, body: {} })).status).toBe(200);
+    expect((await ctx.call("GET", "/v1/vault", { token: user.token })).json).toMatchObject({ active: true, inGrace: true, graceUntil: until + 3 * 86_400_000, deleteAt: null });
+    ctx.clock.t = until + 3 * 86_400_000 + 1;
     expect((await ctx.call("POST", "/v1/sync", { token: user.token, body: {} })).status).toBe(402);
+    expect((await ctx.call("GET", "/v1/vault", { token: user.token })).json).toMatchObject({ active: false, inGrace: false, deleteAt: until + 180 * 86_400_000 });
 
     // renewing = activating again with a later date; no new vault, no new code
     await svc(ctx, "POST", `/v1/admin/vaults/${user.vaultId}/activate`, { ref: "cust_42", until: until + 86_400_000 });
     expect((await ctx.call("POST", "/v1/sync", { token: user.token, body: {} })).status).toBe(200);
     await svc(ctx, "POST", `/v1/admin/vaults/${user.vaultId}/deactivate`);
     expect((await ctx.call("POST", "/v1/sync", { token: user.token, body: {} })).status).toBe(402);
+  });
+
+  it("emails before the paid-until date and before deleting a lapsed vault, then deletes it", async () => {
+    const ctx = makeApp({ policy: { requireActivation: true, adminToken: "service-secret", payUrl: "https://pay.test/beli" } });
+    await reg(ctx);
+    const user = (await reg(ctx)).json;
+    ctx.deps.db.prepare("UPDATE vaults SET email = 'wulan@example.com' WHERE id = ?").run(user.vaultId);
+    const until = ctx.clock.t + 10 * DAY;
+    await svc(ctx, "POST", `/v1/admin/vaults/${user.vaultId}/activate`, { ref: "c1", until });
+    const run = () => runLifecycle(ctx.deps);
+    const mails = () => ctx.mails.filter((m) => m.to === "wulan@example.com");
+
+    expect((await run()).mailed).toBe(0); // 10 days left
+    ctx.clock.t = until - 6 * DAY;
+    expect((await run()).mailed).toBe(1);
+    expect(mails().at(-1)!.html).toContain(`https://pay.test/beli?v=${user.vaultId}`);
+    expect((await run()).mailed).toBe(0); // never twice
+    ctx.clock.t = until - DAY / 2;
+    await run();
+    expect(mails().at(-1)!.subject).toContain("besok");
+
+    // renewing starts the reminders over for the new date
+    const renewed = until + 30 * DAY;
+    await svc(ctx, "POST", `/v1/admin/vaults/${user.vaultId}/activate`, { ref: "c1", until: renewed });
+    ctx.clock.t = renewed - 5 * DAY;
+    expect((await run()).mailed).toBe(1);
+
+    // lapsed: warnings 30 and 7 days before deletion, then the vault is gone
+    const deleteAt = renewed + 180 * DAY;
+    ctx.clock.t = deleteAt - 20 * DAY;
+    expect((await run()).mailed).toBe(1);
+    expect(mails().at(-1)!.subject).toContain("dihapus");
+    ctx.clock.t = deleteAt - 3 * DAY;
+    expect((await run()).mailed).toBe(1);
+    expect((await run()).mailed).toBe(0);
+    ctx.clock.t = deleteAt + 1;
+    expect((await run()).deleted).toBe(1);
+    expect(ctx.deps.db.prepare("SELECT 1 FROM vaults WHERE id = ?").get(user.vaultId)).toBeUndefined();
   });
 
   it("never lets a vault activate itself or an outsider use the service token", async () => {

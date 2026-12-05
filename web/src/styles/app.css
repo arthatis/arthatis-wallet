@@ -155,6 +155,11 @@ button.row:hover { background: var(--surfaceContainer); }
 .field { display: grid; gap: 4px; }
 .field label { font-size: 12px; color: var(--onSurfaceVariant); font-weight: 500; }
 .field input, .field select, .field textarea { height: 40px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; padding: 0 12px; outline: none; }
+.field .secret { position: relative; display: grid; }
+.field .secret input { padding-right: 44px; }
+.secret-eye { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--onSurfaceVariant); display: grid; place-items: center; cursor: pointer; }
+.secret-eye:hover { background: var(--surfaceContainerHigh); }
+.secret-eye svg { width: 20px; height: 20px; fill: currentColor; }
 .field textarea { height: 80px; padding: 10px 12px; resize: vertical; }
 /* Native date inputs (report range, dialogs) get the same frame as the other fields. */
 input[type="date"] { height: 40px; min-width: 150px; border-radius: 8px; border: 1px solid var(--outline); background: transparent; padding: 0 12px; outline: none; color: inherit; }

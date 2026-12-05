@@ -64,7 +64,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.ui.unit.sp
 import com.arthatis.wallet.R
 import kotlin.math.PI
 import kotlin.math.sin
@@ -176,6 +181,25 @@ fun AppTextField(
 }
 
 /**
+ * Password, key or token field. A saved value is always shown (masked), never an empty box, so it is clear something is
+ * stored; the eye button reveals it, and editing replaces it.
+ */
+@Composable
+fun SecretTextField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, supporting: String? = null) {
+    var shown by remember { mutableStateOf(false) }
+    AppTextField(
+        value, onChange, label, modifier, supporting = supporting, keyboard = KeyboardType.Password,
+        visualTransformation = if (shown) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        trailing = {
+            AppIconButton(
+                if (shown) androidx.compose.material.icons.Icons.Rounded.VisibilityOff else androidx.compose.material.icons.Icons.Rounded.Visibility,
+                { shown = !shown }, description = if (shown) tr("Sembunyikan", "Hide") else tr("Tampilkan", "Show"),
+            )
+        },
+    )
+}
+
+/**
  * Keeps a focused field above the keyboard: once the keyboard has risen, the enclosing scrolling page brings the field into view.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -208,7 +232,16 @@ fun Avatar(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, photo:
     val letter = name.trim().firstOrNull()?.uppercase() ?: "?"
     val tint = avatarTint(name)
     Box(modifier.size(size).clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
-        Text(letter, color = glyphOn(tint), style = MaterialTheme.typography.titleMedium)
+        // The letter grows with the circle (about 42% of it) and is bold, so it fills a 112dp profile avatar as well as a 32dp one.
+        val fontSize = (size.value * 0.42f).sp
+        Text(
+            letter, color = glyphOn(tint),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = fontSize, lineHeight = fontSize, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = 0.sp,
+                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both),
+            ),
+        )
     }
 }
 

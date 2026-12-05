@@ -127,6 +127,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val blocked: StateFlow<String?> = _blocked
     private val _vaultStatus = MutableStateFlow<com.arthatis.wallet.sync.VaultStatus?>(null)
     val vaultStatus: StateFlow<com.arthatis.wallet.sync.VaultStatus?> = _vaultStatus
+    private var statusCheckedAt = 0L
+    /** When the user last opened the payment page; the app then checks for the activation more often for a while. */
+    var payOpenedAt = 0L
+        private set
+
+    /** Opens the payment page for this vault in the browser. */
+    fun openPayment(context: android.content.Context, link: String) {
+        payOpenedAt = System.currentTimeMillis()
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))) }
+    }
     private val _ready = MutableStateFlow(false)
     /** True once local keys and default categories exist. The splash waits for this, never for the network. */
     val ready: StateFlow<Boolean> = _ready
@@ -260,10 +270,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (!vault.connected) { _offline.value = false; return@launch }
             when (val r = vault.sync()) {
-                is SyncResult.Ok -> { _offline.value = false; _blocked.value = null }
+                is SyncResult.Ok -> {
+                    _offline.value = false; _blocked.value = null
+                    // Hosted: refresh the paid-until date now and then, so the grace warning shows while sync still works.
+                    if (System.currentTimeMillis() - statusCheckedAt > 30 * 60_000 || _vaultStatus.value?.active == false) {
+                        statusCheckedAt = System.currentTimeMillis(); _vaultStatus.value = vault.status()
+                    }
+                }
                 is SyncResult.Offline -> _offline.value = true
                 SyncResult.NoServer -> _offline.value = false
-                is SyncResult.Blocked -> { _offline.value = false; _blocked.value = r.reason; _vaultStatus.value = vault.status() }
+                is SyncResult.Blocked -> { _offline.value = false; _blocked.value = r.reason; statusCheckedAt = System.currentTimeMillis(); _vaultStatus.value = vault.status() }
             }
             reloadSettings()
         }
@@ -512,6 +528,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadEmailDrafts() { viewModelScope.launch { _emailDrafts.value = graph.emailDrafts.all().sortedByDescending { it.receivedAt } } }
 
     /** From the notification: wait for the splash, then open the drafts. */
+    /** Code and server from a recovery link, waiting for the Restore account screen to pick them up. */
+    data class RecoveryPrefill(val code: String, val server: String?)
+    private val _recoveryPrefill = MutableStateFlow<RecoveryPrefill?>(null)
+    val recoveryPrefill: StateFlow<RecoveryPrefill?> = _recoveryPrefill
+    fun takeRecoveryPrefill() { _recoveryPrefill.value = null }
+
+    /** Opens Restore account with the code filled in. A phone that already has an account is left as it is. */
+    fun openRecovery(code: String, server: String?) {
+        viewModelScope.launch {
+            ready.first { it }
+            if (_stack.value.singleOrNull() == Route.Loading) leaveSplash()
+            if (prefs.onboarded) { say(t("HP ini sudah terhubung ke akun. Kode pemulihan dipakai di HP baru.", "This phone already has an account. Use the recovery code on the new phone.")); return@launch }
+            _recoveryPrefill.value = RecoveryPrefill(com.arthatis.wallet.core.parseRecoveryCode(code), server?.trimEnd('/'))
+            if (_stack.value.last() != Route.Restore) go(Route.Restore)
+        }
+    }
+
     fun openEmailDrafts() {
         viewModelScope.launch {
             ready.first { it }

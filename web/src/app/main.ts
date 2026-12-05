@@ -86,11 +86,21 @@ async function renderLogin() {
 const navItems = () => (session.info?.isAdmin ? [...NAV, ["admin", "Admin", "Admin", "lock"] as [Page, string, string, string]] : NAV);
 
 /** Banner shown while the server refuses this vault (hosted: not activated / expired; or suspended by the admin). */
+/** Hosted pay link for this vault, or null when the server has none. */
+const payLink = () => session.info?.payUrl ? `${session.info.payUrl}${session.info.payUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(session.vaultId)}` : null;
+const day = (ms: number) => new Date(ms).toLocaleDateString(lang() === "en" ? "en-GB" : "id-ID", { dateStyle: "medium" });
+
 function blockedBanner(): string {
+  // Late but within the grace period: sync still works; say until when.
+  if (!session.blocked && session.info?.inGrace && session.info.graceUntil) {
+    const pay = payLink();
+    return `<div class="card" style="background:var(--tertiaryContainer);color:var(--onTertiaryContainer)"><b>${t("Masa aktif sudah habis", "Your access has ended")}</b><span class="small">${t(`Sinkron masih berjalan sampai ${day(session.info.graceUntil)}. Perpanjang sebelum itu supaya tidak terputus.`, `Sync keeps working until ${day(session.info.graceUntil)}. Renew before then so it doesn't stop.`)}</span>${pay ? `<a class="btn sm" style="width:fit-content" href="${esc(pay)}" target="_blank" rel="noopener">${t("Perpanjang", "Renew")}</a>` : ""}</div>`;
+  }
   if (!session.blocked) return "";
   if (session.blocked === "suspended") return `<div class="card" style="background:var(--errorContainer);color:var(--onErrorContainer)"><b>${t("Akses ditangguhkan", "Access suspended")}</b><span class="small">${t("Admin server menangguhkan vault ini. Data di HP Anda tetap utuh.", "The server admin suspended this vault. Data on your phone is intact.")}</span></div>`;
-  const pay = session.info?.payUrl ? `${session.info.payUrl}${session.info.payUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(session.vaultId)}` : null;
-  return `<div class="card" style="background:var(--tertiaryContainer);color:var(--onTertiaryContainer)"><b>${t("Menunggu aktivasi", "Awaiting activation")}</b><span class="small">${t("Vault ini belum aktif atau sudah kedaluwarsa, jadi sinkron dijeda. ID vault:", "This vault isn't active or has expired, so sync is paused. Vault ID:")} <code>${esc(session.vaultId)}</code></span>${pay ? `<a class="btn sm" style="width:fit-content" href="${esc(pay)}" target="_blank" rel="noopener">${t("Buka halaman bayar", "Open payment page")}</a>` : ""}</div>`;
+  const pay = payLink();
+  const del = session.info?.deleteAt ? `<span class="small">${t(`Data di server dihapus pada ${day(session.info.deleteAt)} kalau belum diperpanjang. Data di HP tidak ikut terhapus.`, `Data on the server is deleted on ${day(session.info.deleteAt)} unless you renew. Data on your phone stays.`)}</span>` : "";
+  return `<div class="card" style="background:var(--tertiaryContainer);color:var(--onTertiaryContainer)"><b>${t("Menunggu aktivasi", "Awaiting activation")}</b><span class="small">${t("Vault ini belum aktif atau sudah kedaluwarsa, jadi sinkron dijeda. ID vault:", "This vault isn't active or has expired, so sync is paused. Vault ID:")} <code>${esc(session.vaultId)}</code></span>${del}${pay ? `<a class="btn sm" style="width:fit-content" href="${esc(pay)}" target="_blank" rel="noopener">${t("Buka halaman bayar", "Open payment page")}</a>` : ""}</div>`;
 }
 
 function titleOf(p: Page) {
@@ -152,6 +162,8 @@ async function openGroupById(id: string) {
 }
 
 // --- AI page ------------------------------------------------------------------------------------
+/** The saved API key, loaded once so the field shows it (masked) instead of an empty box. */
+let apiKey = "";
 function aiPage(c: P.Ctx): string {
   const s = aiSettings();
   const msgs = chat.map((m) => `<div style="display:flex;justify-content:${m.me ? "flex-end" : "flex-start"}"><div style="max-width:70%;padding:12px;border-radius:16px;background:${m.me ? "var(--primaryContainer)" : "var(--surfaceContainerHigh)"};white-space:pre-wrap">${m.html}</div></div>`).join("");
@@ -159,7 +171,7 @@ function aiPage(c: P.Ctx): string {
   <div class="card"><div class="section-title">${t("AI & privasi", "AI & privacy")}</div><p class="muted">${t("Di web, Gemini Nano tidak tersedia (hanya di HP). Pilih salah satu — keduanya mengirim teks pertanyaan keluar dari browser, tanpa E2EE.", "Gemini Nano isn't available on the web (phone only). Pick one — both send the question text out of the browser, without E2EE.")}</p>
     <label class="row"><span class="texts"><b>${t("AI di servermu (Ollama)", "AI on your server (Ollama)")}</b><span class="muted small">${t("Diatur lewat OLLAMA_URL di server.", "Configured with OLLAMA_URL on the server.")}</span></span><span class="switch"><input type="checkbox" id="ai-server" ${s.server ? "checked" : ""}><i></i></span></label>
     <label class="row"><span class="texts"><b>${t("API pribadi (kunci milikmu)", "Your own API key")}</b><span class="muted small">${t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.")}</span></span><span class="switch"><input type="checkbox" id="ai-cloud" ${s.cloud ? "checked" : ""}><i></i></span></label>
-    <div id="ai-cloud-box" class="${s.cloud ? "" : "hidden"}" style="display:grid;gap:12px">${select("provider", t("Penyedia", "Provider"), [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["deepseek", "DeepSeek"]], s.provider)}${field("apikey", t("Kunci API", "API key"), "", { type: "password", hint: t("Kosongkan untuk mempertahankan kunci tersimpan.", "Leave empty to keep the stored key.") })}${field("model", t("Nama model (opsional)", "Model name (optional)"), s.model)}</div>
+    <div id="ai-cloud-box" class="${s.cloud ? "" : "hidden"}" style="display:grid;gap:12px">${select("provider", t("Penyedia", "Provider"), [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["deepseek", "DeepSeek"]], s.provider)}${field("apikey", t("Kunci API", "API key"), apiKey, { secret: true, hint: apiKey ? t("Tersimpan terenkripsi di browser ini.", "Stored encrypted in this browser.") : t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.") })}${field("model", t("Nama model (opsional)", "Model name (optional)"), s.model)}</div>
     <button class="btn tonal" data-act="save-ai" style="width:fit-content">${t("Simpan", "Save")}</button>
     <p class="muted small">${t("Server menyimpan data hanya sebagai ciphertext. AI hanya melihat ringkasan yang dikirim browsermu sendiri.", "The server only stores ciphertext. The AI only sees the summary your own browser sends.")} (${esc(c.currency)})</p></div></div>`;
 }
@@ -184,9 +196,21 @@ function currenciesPage(c: P.Ctx): string {
   <div class="card"><div class="section-title">${t("Kurs ke IDR", "Rates to IDR")}</div>${["USD", "SGD", "MYR", "EUR"].map((a) => `<div class="row"><span class="texts"><b>${a}/IDR</b><span class="muted small">${c.rates.isManual(a, "IDR") ? t("Manual", "Manual") : t("Otomatis · API", "Automatic · API")}</span></span><button class="btn text sm" data-act="edit-rate" data-cur="${a}">${rateToIdr(c, a)}</button></div>`).join("")}<p class="muted small">${t("Kosongkan nilai untuk kembali ke kurs API.", "Clear a value to return to the API rate.")}</p><button class="btn tonal" data-act="refresh-rates" style="width:fit-content">${t("Perbarui kurs", "Refresh rates")}</button></div></div>`;
 }
 
+/** Hosted access on paid servers: paid-until date, the vault ID and a renew link, so it can be renewed before it ends. */
+function accessCard(): string {
+  const info = session.info;
+  if (!info?.activationRequired) return "";
+  const pay = payLink();
+  const until = info.activeUntil ? day(info.activeUntil) : null;
+  const state = info.inGrace && info.graceUntil ? t(`Habis ${until} · sinkron berhenti ${day(info.graceUntil)}`, `Ended ${until} · sync stops ${day(info.graceUntil)}`)
+    : info.active ? (until ? t(`Aktif sampai ${until}`, `Active until ${until}`) : t("Aktif", "Active")) : until ? t(`Berakhir ${until}`, `Ended ${until}`) : t("Belum aktif", "Not active yet");
+  const del = info.deleteAt ? `<p class="muted small">${t(`Data di server dihapus pada ${day(info.deleteAt)} kalau belum diperpanjang. Data di HP tidak ikut terhapus.`, `Data on the server is deleted on ${day(info.deleteAt)} unless you renew. Data on your phone stays.`)}</p>` : "";
+  return `<div class="card"><div class="section-title">${t("Akses hosted", "Hosted access")}</div><b style="color:var(--${info.active && !info.inGrace ? "primary" : "error"})">${esc(state)}</b>${del}<p class="muted small">${t("Perpanjang kapan saja dengan membayar untuk ID vault ini; masa aktifnya bertambah.", "Renew any time by paying for this vault ID; the time is added on.")}</p><span class="muted small">${t("ID vault", "Vault ID")}</span><code>${esc(session.vaultId)}</code><div class="chips">${pay ? `<a class="btn sm" href="${esc(pay)}" target="_blank" rel="noopener">${info.active ? t("Perpanjang", "Renew") : t("Bayar", "Pay")}</a>` : ""}<button class="btn outlined sm" data-act="copy-vault-id">${t("Salin ID", "Copy ID")}</button></div></div>`;
+}
+
 function securityPage(): string {
   const gk = DEMO ? new Map(demoGroupRows().map((g) => [g.id, null])) : session.groupKeys();
-  return `<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p></div>
+  return `${accessCard()}<div class="card"><div class="section-title">${icon("lock")} ${t("E2EE aktif", "E2EE on")}</div><p class="muted">${t("Server hanya menyimpan ciphertext, metadata minimal, dan kunci publik perangkat.", "The server only stores ciphertext, minimal metadata, and device public keys.")}</p></div>
   <div class="section-title">${t("Sesi web aktif", "Active web sessions")}</div><div class="list">${sessionsList.map((s) => `<div class="row"><span class="texts"><b>${esc(s.label)}${s.id === session.deviceId ? ` · ${t("sesi ini", "this session")}` : ""}</b><span class="muted small">${new Date(s.lastSeenAt).toLocaleString(lang() === "en" ? "en-GB" : "id-ID", { dateStyle: "medium", timeStyle: "short" })}</span></span><button class="btn text sm danger" data-act="revoke" data-id="${s.id}">${t("Cabut", "Revoke")}</button></div>`).join("") || `<p class="muted">—</p>`}</div><button class="btn outlined" style="width:fit-content" data-act="revoke-all">${t("Cabut semua sesi web", "Revoke all web sessions")}</button>
   <div class="grid cols-2"><div class="card"><div class="section-title">${t("Kunci perangkat ini", "This device's key")}</div><p class="muted small">${t("Kunci vault dibuka dari HP dan disimpan terenkripsi di browser ini.", "The vault key was opened from your phone and is stored encrypted in this browser.")}</p></div><div class="card"><div class="section-title">${t("Kunci wallet bareng", "Shared wallet keys")}</div><p class="muted small">${t(`${gk.size} wallet · kunci disalin dari HP`, `${gk.size} wallets · keys mirrored from your phone`)}</p><p class="muted small">${t("Perubahan dari web dienkripsi di browser dan disinkronkan sebagai ciphertext.", "Changes from the web are encrypted in the browser and synced as ciphertext.")}</p></div></div>`;
 }
@@ -264,7 +288,10 @@ function wire(c: P.Ctx) {
     "save-ai": async () => {
       const s = aiSettings(); s.server = $<HTMLInputElement>("#ai-server")!.checked; s.cloud = $<HTMLInputElement>("#ai-cloud")!.checked;
       s.provider = ($<HTMLSelectElement>("#f-provider")?.value ?? s.provider) as typeof s.provider; s.model = $<HTMLInputElement>("#f-model")?.value.trim() ?? s.model;
-      saveAiSettings(s); const k = $<HTMLInputElement>("#f-apikey")?.value; if (k) await saveApiKey(k); toast(t("Tersimpan.", "Saved."));
+      saveAiSettings(s); const k = $<HTMLInputElement>("#f-apikey")?.value.trim(); if (k !== undefined && k !== apiKey) { await saveApiKey(k); apiKey = k; } toast(t("Tersimpan.", "Saved.")); render();
+    },
+    "copy-vault-id": async () => {
+      try { await navigator.clipboard.writeText(session.vaultId); toast(t("ID vault disalin.", "Vault ID copied.")); } catch { toast(session.vaultId); }
     },
     "save-name": () => {
       const name = $<HTMLInputElement>("#f-name")!.value.trim();
@@ -349,5 +376,5 @@ window.addEventListener("hashchange", () => {
   const p = location.hash.slice(2) as Page;
   if (p && p !== page && (p === "security" || p === "admin" || p === "currencies" || NAV.some((n) => n[0] === p))) { page = p; openGroup = null; render(); if (p === "admin") void refreshAdmin(); }
 });
-void loadApiKey;
+if (!DEMO) void loadApiKey().then((k) => { apiKey = k; if (page === "ai") render(); });
 void boot();

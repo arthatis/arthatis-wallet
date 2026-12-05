@@ -31,7 +31,17 @@ sealed interface SyncResult {
 /** What a server asks of a new vault (public `GET /v1/server`). */
 data class ServerInfo(val registration: String, val mail: Boolean, val activation: Boolean, val payUrl: String?)
 
-data class VaultStatus(val vaultId: String, val active: Boolean, val activationRequired: Boolean, val activeUntil: Long?, val payUrl: String?, val isAdmin: Boolean)
+/**
+ * Hosted access as the server sees it. [inGrace]: past [activeUntil] but still syncing until [graceUntil].
+ * [deleteAt]: once access has stopped, when the server deletes this vault's data unless it is renewed.
+ */
+data class VaultStatus(
+    val vaultId: String, val active: Boolean, val activationRequired: Boolean, val activeUntil: Long?, val payUrl: String?, val isAdmin: Boolean,
+    val inGrace: Boolean = false, val graceUntil: Long? = null, val deleteAt: Long? = null,
+) {
+    /** The payment page for this vault, or null when the server has none. */
+    val payLink: String? get() = payUrl?.let { "$it${if (it.contains('?')) "&" else "?"}v=${java.net.URLEncoder.encode(vaultId, "UTF-8")}" }
+}
 
 /** Device identity, vault key, recovery key, and the encrypted sync loop (docs/protocol.md). */
 class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http) {
@@ -142,12 +152,15 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
         Http({ url }, { null }).call("POST", "/v1/register/email", buildJsonObject { put("email", email) }, auth = false); null
     } catch (e: ApiException) { e.code ?: "http_${e.status}" } catch (e: java.io.IOException) { "network" }
 
+    private fun kotlinx.serialization.json.JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.long
+
     suspend fun status(): VaultStatus? = runCatching {
         val o = http.call("GET", "/v1/vault")
         VaultStatus(
             o["vaultId"]!!.jsonPrimitive.content, o["active"]?.jsonPrimitive?.boolean != false, o["activationRequired"]?.jsonPrimitive?.boolean == true,
             (o["activeUntil"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.long, (o["payUrl"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content,
             o["isAdmin"]?.jsonPrimitive?.boolean == true,
+            o["inGrace"]?.jsonPrimitive?.boolean == true, o.long("graceUntil"), o.long("deleteAt"),
         )
     }.getOrNull()
 

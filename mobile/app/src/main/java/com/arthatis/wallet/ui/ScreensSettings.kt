@@ -132,7 +132,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     Column {
                         Text(tr("Tentang", "About"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                         Text("Arthatis Wallet v${com.arthatis.wallet.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Hint(tr("Open source · Dibuat di Jakarta", "Open source · Made in Jakarta"))
+                        Hint("Open source")
                     }
                 }
             }
@@ -333,7 +333,7 @@ fun AiSettingsScreen(vm: AppViewModel) {
                     AppSwitch(useCloud, { useCloud = it; p.aiUseCloudKey = it; if (it) p.aiProvider = provider }) }
                 if (useCloud) {
                     ChipRow { listOf("anthropic" to "Anthropic", "openai" to "OpenAI", "deepseek" to "DeepSeek").forEach { (id, label) -> AppChip(label, provider == id, { provider = id; p.aiProvider = id }) } }
-                    AppTextField(key, { key = it; p.aiKey = it.ifBlank { null } }, tr("Kunci API", "API key"), keyboard = KeyboardType.Password)
+                    SecretTextField(key, { key = it; p.aiKey = it.ifBlank { null } }, tr("Kunci API", "API key"), supporting = if (key.isNotBlank()) tr("Tersimpan terenkripsi di HP ini.", "Stored encrypted on this phone.") else null)
                     AppTextField(model, { model = it; p.aiModel = it }, tr("Nama model (opsional)", "Model name (optional)"), supporting = tr("Kosong = bawaan penyedia.", "Empty = provider default."))
                 }
             } }

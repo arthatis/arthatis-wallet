@@ -2,7 +2,7 @@ import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { defaultPolicy, type AppDeps } from "../src/context.ts";
 
-export type Mail = { to: string; subject: string; html: string };
+export type Mail = { to: string; subject: string; html: string; text?: string };
 
 export function makeApp(overrides: Omit<Partial<AppDeps>, "policy"> & { policy?: Partial<AppDeps["policy"]> } = {}) {
   const clock = { t: 1_000_000 };

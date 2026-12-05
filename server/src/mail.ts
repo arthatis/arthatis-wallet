@@ -18,7 +18,7 @@ export function createMailer(env: NodeJS.ProcessEnv): Mailer | null {
       auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS ?? "" } : undefined,
       requireTLS: env.SMTP_REQUIRE_TLS !== "false" && port !== 465 && !!env.SMTP_USER,
     });
-    return async ({ to, subject, html }) => { await transport.sendMail({ from, to, subject, html }); };
+    return async ({ to, subject, html, text, attachments }) => { await transport.sendMail({ from, to, subject, html, text, attachments }); };
   }
   return null;
 }

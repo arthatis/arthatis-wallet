@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { clientIp, requireAuth, requirePhone, type AppDeps, type HonoEnv } from "../context.ts";
 import { randomBytes } from "node:crypto";
-import { randomId, sessionCode, sha256 } from "../ids.ts";
+import { normalizeRecoveryCode, randomId, recoveryCode, sessionCode, sha256 } from "../ids.ts";
+import { emailVerifyMail, recoveryMail, registerCodeMail } from "../email.ts";
+import { accessOf } from "../access.ts";
 import { tx } from "../db.ts";
 import {
   LINK_SESSION_TTL_MS,
@@ -83,8 +85,7 @@ export function identityRoutes(deps: AppDeps) {
       try {
         await deps.mailer({
           to: email,
-          subject: "Kode pendaftaran Arthatis Wallet",
-          html: `<p>Kode untuk mendaftar di server ini:</p><p style="font-size:28px;letter-spacing:4px"><b>${code}</b></p><p>Berlaku 15 menit.</p>`,
+          ...registerCodeMail(code),
         });
       } catch {
         return c.json({ error: "mail_failed" }, 502);
@@ -149,6 +150,7 @@ export function identityRoutes(deps: AppDeps) {
     const row = db
       .prepare("SELECT id, box_pub, kem_pub, sign_pub, email, email_pending, recovery_blob, is_admin, active_until FROM vaults WHERE id = ?")
       .get(vaultId) as Record<string, any>;
+    const access = accessOf(deps.policy, { is_admin: row.is_admin, active_until: row.active_until ?? null }, deps.now());
     return c.json({
       vaultId: row.id,
       kind,
@@ -158,9 +160,12 @@ export function identityRoutes(deps: AppDeps) {
       hasEmail: row.email !== null,
       emailPending: row.email_pending !== null,
       isAdmin: row.is_admin === 1,
-      activationRequired: deps.policy.requireActivation && row.is_admin !== 1,
-      active: !deps.policy.requireActivation || row.is_admin === 1 || (row.active_until !== null && (row.active_until as number) > deps.now()),
-      activeUntil: row.active_until ?? null,
+      activationRequired: access.required,
+      active: access.active,
+      inGrace: access.inGrace,
+      activeUntil: access.activeUntil,
+      graceUntil: access.graceUntil,
+      deleteAt: access.deleteAt,
       payUrl: deps.policy.payUrl ?? null,
       hasRecovery: row.recovery_blob !== null,
     });
@@ -277,8 +282,7 @@ export function identityRoutes(deps: AppDeps) {
     try {
       await deps.mailer({
         to: email,
-        subject: "Kode verifikasi Arthatis Wallet",
-        html: `<p>Kode verifikasi email pemulihanmu:</p><p style="font-size:28px;letter-spacing:4px"><b>${code}</b></p><p>Berlaku 15 menit. Jika bukan kamu yang meminta, abaikan email ini.</p>`,
+        ...emailVerifyMail(code),
       });
     } catch {
       return c.json({ error: "mail_failed" }, 502);
@@ -330,16 +334,12 @@ export function identityRoutes(deps: AppDeps) {
         .get(vault.id) as { created_at: number; used_at: number | null } | undefined;
       const cooling = latest && latest.used_at === null && now - latest.created_at < RESEND_COOLDOWN_MS;
       if (!cooling) {
-        const token = randomId(32);
+        // Short grouped code the user can copy; the link carries it in the fragment so it never reaches a server log.
+        const code = recoveryCode();
         db.prepare(
           "INSERT INTO magic_links (id, vault_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
-        ).run(randomId(12), vault.id, sha256(token), now + MAGIC_LINK_TTL_MS, now);
-        const link = `${deps.appOrigin}/auth/recover#token=${token}`;
-        await deps.mailer!({
-          to: email,
-          subject: "Pulihkan Arthatis Wallet",
-          html: `<p>Ketuk tautan ini dalam 15 menit untuk memulihkan akses:</p><p><a href="${link}">${link}</a></p><p>Kamu tetap membutuhkan recovery key untuk membuka data.</p>`,
-        });
+        ).run(randomId(12), vault.id, sha256(normalizeRecoveryCode(code)), now + MAGIC_LINK_TTL_MS, now);
+        await deps.mailer!({ to: email, ...recoveryMail(code, `${deps.appOrigin}/auth/recover#code=${code}`) });
       }
     }
     // Same answer whether or not the email exists.
@@ -351,7 +351,7 @@ export function identityRoutes(deps: AppDeps) {
     const now = deps.now();
     const link = db
       .prepare("SELECT id, vault_id, expires_at, used_at FROM magic_links WHERE token_hash = ?")
-      .get(sha256(body.token)) as
+      .get(sha256(normalizeRecoveryCode(body.token))) as
       | { id: string; vault_id: string; expires_at: number; used_at: number | null }
       | undefined;
     if (!link || link.used_at !== null || link.expires_at <= now) return c.json({ error: "invalid_token" }, 400);

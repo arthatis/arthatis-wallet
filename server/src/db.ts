@@ -169,6 +169,17 @@ CREATE TABLE register_email_codes (
   sent_at INTEGER NOT NULL
 );
 `,
+  /* 4: hosted reminders. One row per email sent, keyed by the paid-until date it was about, so a renewal
+        (a new date) starts the reminders over and none is ever sent twice. */
+  `
+CREATE TABLE vault_notices (
+  vault_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  for_until INTEGER NOT NULL,
+  sent_at INTEGER NOT NULL,
+  PRIMARY KEY (vault_id, kind, for_until)
+);
+`,
 ];
 
 export function openDb(path: string): Db {

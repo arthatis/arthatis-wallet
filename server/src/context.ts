@@ -1,8 +1,9 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { Db } from "./db.ts";
 import { sha256 } from "./ids.ts";
+import { accessOf } from "./access.ts";
 
-export type Mailer = (input: { to: string; subject: string; html: string }) => Promise<void>;
+export type Mailer = (input: { to: string; subject: string; html: string; text?: string; attachments?: import("./email.ts").Attachment[] }) => Promise<void>;
 
 export type AiConfig = { url: string; model: string; apiKey?: string };
 
@@ -15,13 +16,17 @@ export type Policy = {
   /** Static token for a service (e.g. a billing site) calling /v1/admin. Unset = admin API only for the admin vault. */
   adminToken?: string;
   pendingPurgeDays: number;
+  /** Days a hosted vault keeps syncing after its paid-until date. */
+  graceDays: number;
+  /** Days after the paid-until date before a vault that stopped paying is deleted from the server. */
+  retentionDays: number;
   registerRatePerHour: number;
   /** Trust X-Forwarded-For (only behind your own reverse proxy). */
   trustProxy: boolean;
 };
 
 export const defaultPolicy: Policy = {
-  registrationDefault: "open", requireActivation: false, pendingPurgeDays: 7, registerRatePerHour: 20, trustProxy: false,
+  registrationDefault: "open", requireActivation: false, pendingPurgeDays: 7, graceDays: 3, retentionDays: 180, registerRatePerHour: 20, trustProxy: false,
 };
 
 export type AppDeps = {
@@ -55,8 +60,9 @@ export function requireAuth(deps: AppDeps): MiddlewareHandler<HonoEnv> {
     if (!row || row.revoked_at !== null) return c.json({ error: "unauthorized" }, 401);
     const now = deps.now();
     if (row.suspended_at !== null) return c.json({ error: "suspended" }, 403);
-    // Hosted servers: an unactivated or expired vault may only read its own status (so the app can show its ID and a pay link).
-    if (deps.policy.requireActivation && !row.is_admin && !(row.active_until !== null && row.active_until > now)) {
+    // Hosted servers: an unactivated or expired vault (past the grace period) may only read its own status,
+    // so the app can show its ID and a pay link.
+    if (!accessOf(deps.policy, row, now).active) {
       const statusRead = c.req.method === "GET" && /\/v1\/vault$/.test(c.req.path);
       if (!statusRead) return c.json({ error: "payment_required", vaultId: row.vault_id }, 402);
     }

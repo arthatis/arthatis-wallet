@@ -74,7 +74,7 @@ export const emailVerifySchema = z.object({ code: z.string().regex(/^\d{6}$/) })
 export const recoveryBlobSchema = z.object({ blob: cipherSchema });
 export const recoveryRequestSchema = z.object({ email: emailSchema });
 export const recoveryVerifySchema = registerDeviceSchema.pick({ label: true }).extend({
-  token: z.string().min(20).max(200),
+  token: z.string().min(20).max(60),
 });
 
 export const roleSchema = z.enum(["owner", "admin", "member", "viewer"]);

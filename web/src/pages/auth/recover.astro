@@ -1,0 +1,109 @@
+---
+// Landing page of the recovery email's button: /auth/recover#code=XXXX-XXXX-XXXX-XXXX-XXXX.
+// Shows the code to copy and, on Android, opens the app with the code filled in (arthatis://recover).
+// The code stays in the URL fragment, so it never reaches the server. Nothing is sent from this page.
+import "../../styles/tokens.css";
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+---
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Pulihkan akun · Arthatis Wallet</title>
+    <link rel="icon" href={`${base}design/wave.png`} />
+    <script is:inline>
+      (function () {
+        var c = localStorage.getItem("theme") || "system";
+        var dark = c === "dark" || (c === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
+  </head>
+  <body>
+    <main class="rc">
+      <img src={`${base}design/mail.png`} width="120" height="120" alt="" />
+      <h1 data-t="title">Pulihkan akunmu</h1>
+      <p class="lead" data-t="lead">Salin kode ini ke layar Pulihkan akun di aplikasi Arthatis Wallet.</p>
+      <div class="code" id="code-box">
+        <small data-t="label">Kode pemulihan</small>
+        <b id="code">—</b>
+      </div>
+      <div class="actions">
+        <a class="btn primary hidden" id="open" href="#" data-t="open">Buka di aplikasi</a>
+        <button class="btn" id="copy" type="button" data-t="copy">Salin kode</button>
+      </div>
+      <p class="note" id="note" data-t="note">Kode berlaku 15 menit dan hanya bisa dipakai sekali. Kamu tetap butuh recovery key untuk membuka datamu.</p>
+      <p class="note error hidden" id="missing" data-t="missing">Kode tidak ada di tautan ini. Buka lagi tautan dari email pemulihanmu.</p>
+    </main>
+
+    <script>
+      const en = (localStorage.getItem("lang") ?? navigator.language).toLowerCase().startsWith("en");
+      const EN: Record<string, string> = {
+        title: "Restore your account",
+        lead: "Copy this code into Restore account in the Arthatis Wallet app.",
+        label: "Recovery code",
+        open: "Open in the app",
+        copy: "Copy code",
+        copied: "Copied",
+        note: "The code works for 15 minutes, once. You still need your recovery key to open your data.",
+        missing: "There's no code in this link. Open the link from your recovery email again.",
+      };
+      const ID: Record<string, string> = { copied: "Tersalin", copy: "Salin kode" };
+      const t = (k: string) => (en ? EN[k] : ID[k]) ?? "";
+      if (en) {
+        document.documentElement.lang = "en";
+        document.title = "Restore account · Arthatis Wallet";
+        document.querySelectorAll<HTMLElement>("[data-t]").forEach((el) => { el.textContent = EN[el.dataset.t!] ?? el.textContent; });
+      }
+
+      const code = (new URLSearchParams(location.hash.slice(1)).get("code") ?? "").toUpperCase().replace(/[^A-Z0-9-]/g, "");
+      const codeEl = document.getElementById("code")!;
+      const copy = document.getElementById("copy") as HTMLButtonElement;
+      const open = document.getElementById("open") as HTMLAnchorElement;
+      if (!code) {
+        document.getElementById("code-box")!.classList.add("hidden");
+        copy.classList.add("hidden");
+        document.getElementById("note")!.classList.add("hidden");
+        document.getElementById("missing")!.classList.remove("hidden");
+      } else {
+        codeEl.textContent = code;
+        // Keep the code out of the history entry once it is on screen.
+        history.replaceState(null, "", location.pathname);
+        copy.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(code); } catch {
+            const r = document.createRange(); r.selectNodeContents(codeEl);
+            const s = getSelection(); s?.removeAllRanges(); s?.addRange(r); document.execCommand("copy");
+          }
+          copy.textContent = t("copied"); setTimeout(() => { copy.textContent = t("copy"); }, 1600);
+        });
+        // Android: the app handles arthatis://recover; the server address tells it which server to restore from.
+        if (/android/i.test(navigator.userAgent)) {
+          const q = new URLSearchParams({ code, server: location.origin });
+          open.href = `intent://recover?${q}#Intent;scheme=arthatis;package=com.arthatis.wallet;end`;
+          open.classList.remove("hidden");
+        }
+      }
+    </script>
+
+    <style is:global>
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--surface); color: var(--onSurface); font: 400 16px/1.5 Roboto, system-ui, sans-serif; }
+      .hidden { display: none !important; }
+      .rc { width: min(440px, 100%); display: grid; justify-items: center; gap: 12px; text-align: center; padding: 32px 24px; border-radius: 28px; background: var(--surfaceContainerLow, var(--surfaceContainer)); }
+      .rc img { width: 120px; height: 120px; }
+      h1 { margin: 4px 0 0; font-size: 24px; line-height: 32px; font-weight: 600; }
+      .lead { margin: 0; color: var(--onSurfaceVariant); }
+      .code { width: 100%; display: grid; gap: 6px; padding: 16px 12px 18px; margin-top: 8px; border-radius: 16px; border: 1px dashed var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+      .code small { font: 600 11px/1 Roboto, system-ui, sans-serif; letter-spacing: 1.5px; text-transform: uppercase; color: var(--primary); }
+      .code b { font: 700 clamp(14px, 4.4vw, 22px)/1.4 "Roboto Mono", ui-monospace, Menlo, Consolas, monospace; letter-spacing: .3px; white-space: nowrap; user-select: all; }
+      .actions { width: 100%; display: grid; gap: 8px; margin-top: 4px; }
+      .btn { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 24px; border-radius: 999px; border: 1px solid var(--outline, var(--outlineVariant)); background: transparent; color: var(--primary); font: 600 15px/1 Roboto, system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+      .btn.primary { background: var(--primary); color: var(--onPrimary); border-color: var(--primary); }
+      .note { margin: 4px 0 0; font-size: 13px; color: var(--onSurfaceVariant); }
+      .note.error { color: var(--error); }
+    </style>
+  </body>
+</html>

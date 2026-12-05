@@ -51,7 +51,6 @@ fun EmailSyncScreen(vm: AppViewModel) {
     var provider by remember { mutableStateOf(prefs.emailProvider) }
     // The saved app password is filled in (masked); editing it replaces it.
     var password by remember { mutableStateOf(prefs.emailPassword ?: "") }
-    var showPassword by remember { mutableStateOf(false) }
     val hasPassword = prefs.emailPassword != null
     var senders by remember { mutableStateOf(prefs.emailSenders.joinToString("\n")) }
     val senderList = senders.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -82,10 +81,9 @@ fun EmailSyncScreen(vm: AppViewModel) {
                 AppChip(tr("Custom", "Custom"), provider == "custom", { provider = "custom" })
             }
             AppTextField(user, { user = it }, tr("Alamat email", "Email address"), keyboard = KeyboardType.Email)
-            AppTextField(password, { password = it }, tr("App password", "App password"), keyboard = KeyboardType.Password,
-                supporting = if (hasPassword) tr("Tersimpan terenkripsi. Kosongkan untuk tetap memakai yang lama.", "Stored encrypted. Leave empty to keep it.")
-                else tr("Gmail/Yahoo/Outlook: buat “app password” di pengaturan keamanan akun (butuh verifikasi 2 langkah). Jangan pakai kata sandi utama.", "Gmail/Yahoo/Outlook: create an “app password” in your account's security settings (needs 2-step verification). Don't use your main password."),
-                trailing = null)
+            SecretTextField(password, { password = it }, tr("App password", "App password"),
+                supporting = if (hasPassword) tr("Tersimpan terenkripsi di HP ini.", "Stored encrypted on this phone.")
+                else tr("Gmail/Yahoo/Outlook: buat “app password” di pengaturan keamanan akun (butuh verifikasi 2 langkah). Jangan pakai kata sandi utama.", "Gmail/Yahoo/Outlook: create an “app password” in your account's security settings (needs 2-step verification). Don't use your main password."))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppTextField(host, { host = it }, tr("Server IMAP", "IMAP server"), Modifier.weight(2f))
                 AppTextField(port, { port = it.filter(Char::isDigit).take(5) }, "Port", Modifier.weight(1f), keyboard = KeyboardType.Number)
