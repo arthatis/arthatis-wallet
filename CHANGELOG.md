@@ -13,7 +13,7 @@ Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-r
 - **The phone notices a payment by itself** while it waits for activation: every 15 seconds for 10 minutes after the payment page was opened, then every minute. The web refreshes the access dates after a payment.
 - **Hosted access in Security** (phone and web): on a paid server, the paid-until date, the vault ID with Copy, and a Renew button are always there, so you can renew before access ends. Before, the vault ID showed only once access had stopped.
 - **Fields stay above the keyboard again.** The page no longer shrank when the keyboard opened, so fields at the bottom (opening balance in Add wallet, and others) stayed hidden behind it. The app now measures how far the keyboard covers the screen and makes room for it, then scrolls the focused field into view once the keyboard has finished rising.
-- Home's total balance card shows only the total and Income/Expense: the Cash · Investments · Credit cards line is gone (phone and web), and so is the wallet count line on the web. The wallet page no longer says the currency can't be changed.
+- Home's total balance card shows only the total and Income/Expense: the Cash · Investments · Credit cards line is gone (phone and web), and so is the wallet count line on the web. The wallet page and the Add/Edit wallet forms no longer say the currency or type can't be changed.
 
 ## [0.2.1] — pre-release
 
