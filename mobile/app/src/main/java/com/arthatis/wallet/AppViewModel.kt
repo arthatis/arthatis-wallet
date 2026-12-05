@@ -266,6 +266,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnectServer() { prefs.disconnect(); prefs.serverMode = ServerMode.None; reloadSettings() }
 
+    /** Deletes the vault from the server, then continues without a server. Returns an error code, or null when done. */
+    suspend fun deleteVaultFromServer(): String? = try {
+        vault.deleteFromServer()
+        _blocked.value = null; _vaultStatus.value = null
+        disconnectServer()
+        null
+    } catch (e: com.arthatis.wallet.net.ApiException) {
+        e.code ?: "http_${e.status}"
+    } catch (e: Exception) {
+        "network"
+    }
+
     fun runSync() {
         viewModelScope.launch {
             if (!vault.connected) { _offline.value = false; return@launch }
@@ -280,6 +292,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 is SyncResult.Offline -> _offline.value = true
                 SyncResult.NoServer -> _offline.value = false
                 is SyncResult.Blocked -> { _offline.value = false; _blocked.value = r.reason; statusCheckedAt = System.currentTimeMillis(); _vaultStatus.value = vault.status() }
+                SyncResult.Gone -> {
+                    _offline.value = false; _blocked.value = null; _vaultStatus.value = null
+                    disconnectServer()
+                    say(t("Vault ini sudah tidak ada di server. HP kembali ke mode tanpa server; data di HP tetap.", "This vault no longer exists on the server. The phone is back to no-server mode; data on the phone stays."))
+                }
             }
             reloadSettings()
         }

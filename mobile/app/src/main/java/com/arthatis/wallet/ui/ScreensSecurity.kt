@@ -76,6 +76,21 @@ fun SecurityScreen(vm: AppViewModel) {
     // Paid (hosted) servers: the vault ID and paid-until date are always here, so the user can renew before it runs out.
     var status by remember { mutableStateOf<com.arthatis.wallet.sync.VaultStatus?>(null) }
     LaunchedEffect(settings.connected) { status = if (settings.connected) vm.vault.status() else null }
+    val context = LocalContext.current
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    val delTitle = tr("Hapus vault dari server", "Delete vault from server")
+    val delSub = tr("Buka kunci untuk menghapus vault", "Unlock to delete the vault")
+    val delDone = tr("Vault dihapus dari server. Data di HP ini tetap ada.", "The vault was deleted from the server. Data on this phone stays.")
+    val delAdmin = tr("Vault admin server tidak bisa dihapus dari sini.", "The server admin vault can't be deleted here.")
+    fun deleteVault() = unlockDevice(context, delTitle, delSub, {
+        scope.launch {
+            deleting = true
+            val e = vm.deleteVaultFromServer()
+            deleting = false
+            if (e == null) vm.say(delDone) else vm.say(if (e == "admin_cannot_delete") delAdmin else errGeneric)
+        }
+    }, {})
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("Keamanan & enkripsi", "Security & encryption"), onBack = { vm.back() })
         Page {
@@ -125,9 +140,28 @@ fun SecurityScreen(vm: AppViewModel) {
                     }
                     emailError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
+                // Google Play: the vault (the account) can be deleted from the app. The server admin vault cannot.
+                if (status != null && status?.isAdmin == false) AppCard(padding = 20.dp) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(delTitle, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                    Hint(tr("Menghapus vault ini dan semua datanya dari server, termasuk sesi web dan email pemulihan. Data di HP ini tetap ada.", "Deletes this vault and all its data from the server, including web sessions and the recovery email. Data on this phone stays."))
+                    AppButton(delTitle, { confirmDelete = true }, Modifier.fillMaxWidth(), style = BtnStyle.Danger, loading = deleting)
+                } }
             } else Hint(tr("Sesi web butuh server. Hubungkan di Pengaturan → Server.", "Web sessions need a server. Connect one in Settings → Server."))
         }
     }
+    if (confirmDelete) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmDelete = false }, title = { Text(tr("Hapus vault dari server?", "Delete the vault from the server?")) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr(
+                "Semua data vault ini di server dihapus permanen: catatan terenkripsi, sesi web, email pemulihan, dan cadangan recovery key. Grup Bareng milikmu pindah ke anggota lain; kamu keluar dari grup lain. Masa aktif hosted yang tersisa ikut hangus. Data di HP ini tetap ada dan HP lanjut tanpa server.",
+                "All of this vault's data on the server is deleted permanently: encrypted records, web sessions, the recovery email and the recovery key backup. Bareng groups you own pass to another member; you leave other groups. Any hosted time left is lost. Data on this phone stays and the phone continues without a server.",
+            ))
+            Hint(tr("Simpan cadangan dulu supaya data tetap aman bila HP hilang.", "Save a backup first so your data is safe if you lose the phone."))
+            AppButton(tr("Ekspor dulu", "Export first"), { confirmDelete = false; vm.go(Route.DataBackup) }, style = BtnStyle.Tonal, size = BtnSize.S)
+        } },
+        confirmButton = { androidx.compose.material3.TextButton({ confirmDelete = false; deleteVault() }) { Text(tr("Hapus", "Delete"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { androidx.compose.material3.TextButton({ confirmDelete = false }) { Text(tr("Batal", "Cancel")) } },
+    )
     newKey?.let { k ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {}, title = { Text("Recovery key") },
@@ -141,6 +175,18 @@ fun SecurityScreen(vm: AppViewModel) {
             confirmButton = { androidx.compose.material3.TextButton({ newKey = null }) { Text(tr("Sudah kusimpan", "I've saved it")) } },
         )
     }
+}
+
+/** Fingerprint, face or screen lock; a phone without any lock goes straight through. */
+fun unlockDevice(context: android.content.Context, title: String, sub: String, onSuccess: () -> Unit, onFail: () -> Unit) {
+    val activity = context as? FragmentActivity ?: return onFail()
+    val allowed = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    if (BiometricManager.from(context).canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) return onSuccess()
+    val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+        override fun onAuthenticationError(code: Int, message: CharSequence) = onFail()
+    })
+    prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle(sub).setAllowedAuthenticators(allowed).build())
 }
 
 /** Scan the browser's QR; approval is gated behind fingerprint or PIN. */
@@ -160,16 +206,7 @@ fun LinkWebScreen(vm: AppViewModel) {
     val expired = tr("QR kedaluwarsa. Muat ulang halaman web.", "QR expired. Reload the web page.")
     val done = tr("Sesi web ditautkan.", "Web session linked.")
 
-    fun unlock() {
-        val activity = context as? FragmentActivity ?: return
-        val allowed = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        if (BiometricManager.from(context).canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) { unlocked = true; return }
-        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true }
-            override fun onAuthenticationError(code: Int, message: CharSequence) { vm.back() }
-        })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle(sub).setAllowedAuthenticators(allowed).build())
-    }
+    fun unlock() = unlockDevice(context, title, sub, { unlocked = true }, { vm.back() })
     LaunchedEffect(Unit) { unlock() }
     LaunchedEffect(unlocked) { if (unlocked && !camera) permission.launch(Manifest.permission.CAMERA) }
 

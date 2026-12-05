@@ -10,11 +10,41 @@ export function deleteGroupData(db: Db, groupId: string) {
   db.prepare("DELETE FROM groups WHERE id = ?").run(groupId);
 }
 
-/** Deletes a vault and all its data. Shared wallets it owns are deleted; memberships in others are removed. */
-export function deleteVault(db: Db, vaultId: string) {
+const HANDOVER_ORDER = "CASE role WHEN 'admin' THEN 0 WHEN 'member' THEN 1 WHEN 'viewer' THEN 2 ELSE 3 END";
+
+/**
+ * Gives a shared wallet to the longest-standing active admin (else member, else viewer) and forces a key rotation,
+ * because the leaving vault still holds the current key. Returns false when nobody else is active.
+ */
+function handOverGroup(db: Db, groupId: string, leavingVault: string): boolean {
+  const next = db
+    .prepare(
+      `SELECT vault_id AS vaultId FROM group_members
+       WHERE group_id = ? AND vault_id != ? AND status = 'active'
+       ORDER BY ${HANDOVER_ORDER}, joined_at, vault_id LIMIT 1`,
+    )
+    .get(groupId, leavingVault) as { vaultId: string } | undefined;
+  if (!next) return false;
+  db.prepare("UPDATE group_members SET role = 'owner' WHERE group_id = ? AND vault_id = ?").run(groupId, next.vaultId);
+  db.prepare("UPDATE groups SET owner_vault = ?, rotate_required = 1 WHERE id = ?").run(next.vaultId, groupId);
+  return true;
+}
+
+/**
+ * Deletes a vault and all its data; memberships in other shared wallets are removed.
+ * Shared wallets it owns are deleted, or with `handOverGroups` (a vault deleting itself) given to another active
+ * member and deleted only when nobody else is left.
+ */
+export function deleteVault(db: Db, vaultId: string, opts: { handOverGroups?: boolean } = {}) {
   tx(db, () => {
     const owned = db.prepare("SELECT id FROM groups WHERE owner_vault = ?").all(vaultId) as { id: string }[];
-    for (const g of owned) deleteGroupData(db, g.id);
+    for (const g of owned) {
+      if (!opts.handOverGroups || !handOverGroup(db, g.id, vaultId)) deleteGroupData(db, g.id);
+    }
+    // Leaving an active membership in someone else's wallet forces a key rotation, as when a member leaves.
+    db.prepare(
+      "UPDATE groups SET rotate_required = 1 WHERE id IN (SELECT group_id FROM group_members WHERE vault_id = ? AND status = 'active')",
+    ).run(vaultId);
     db.prepare("DELETE FROM group_votes WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM group_members WHERE vault_id = ?").run(vaultId);
     db.prepare("DELETE FROM records WHERE vault_id = ?").run(vaultId);

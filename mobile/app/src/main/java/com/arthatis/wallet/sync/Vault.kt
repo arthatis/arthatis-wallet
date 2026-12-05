@@ -26,6 +26,8 @@ sealed interface SyncResult {
     data class Offline(val reason: String) : SyncResult
     /** The server refuses this vault: `payment_required` (hosted: not activated / expired) or `suspended`. Local data is untouched. */
     data class Blocked(val reason: String) : SyncResult
+    /** The server no longer knows this vault (deleted from the web or by the server admin). */
+    data object Gone : SyncResult
 }
 
 /** What a server asks of a new vault (public `GET /v1/server`). */
@@ -111,7 +113,7 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
             }
             return SyncResult.Ok(pushed, pulled)
         } catch (e: ApiException) {
-            if (e.status == 401) { prefs.token = null }
+            if (e.status == 401) { prefs.token = null; return SyncResult.Gone }
             if (e.status == 402) return SyncResult.Blocked("payment_required")
             if (e.status == 403 && e.code == "suspended") return SyncResult.Blocked("suspended")
             return SyncResult.Offline("api_${e.status}")
@@ -187,6 +189,9 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
     } catch (e: ApiException) { e.code ?: "http_${e.status}" } catch (e: java.io.IOException) { "network" }
 
     suspend fun removeEmail() { http.call("DELETE", "/v1/vault/email") }
+
+    /** Deletes this vault and everything stored for it from the server. Data on the phone stays. */
+    suspend fun deleteFromServer() { http.call("DELETE", "/v1/vault") }
 
     /** (verified, pending) for the recovery email. */
     suspend fun emailState(): Pair<Boolean, Boolean> {

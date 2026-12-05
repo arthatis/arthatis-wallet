@@ -6,6 +6,7 @@ import { normalizeRecoveryCode, randomId, recoveryCode, sessionCode, sha256 } fr
 import { emailVerifyMail, recoveryMail, registerCodeMail } from "../email.ts";
 import { accessOf } from "../access.ts";
 import { tx } from "../db.ts";
+import { deleteVault } from "../purge.ts";
 import {
   LINK_SESSION_TTL_MS,
   MAGIC_LINK_TTL_MS,
@@ -312,6 +313,15 @@ export function identityRoutes(deps: AppDeps) {
 
   app.delete("/vault/email", auth, requirePhone, (c) => {
     db.prepare("UPDATE vaults SET email = NULL, email_pending = NULL, email_code_hash = NULL WHERE id = ?").run(c.get("auth").vaultId);
+    return c.json({ ok: true });
+  });
+
+  // The vault deletes itself from this server (Google Play: account deletion in the app and on the web).
+  // Data on the phone stays; shared wallets it owns go to another member. The server admin cannot do this.
+  app.delete("/vault", auth, (c) => {
+    const { vaultId, isAdmin } = c.get("auth");
+    if (isAdmin) return c.json({ error: "admin_cannot_delete" }, 409);
+    deleteVault(db, vaultId, { handOverGroups: true });
     return c.json({ ok: true });
   });
 

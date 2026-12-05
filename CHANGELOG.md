@@ -2,6 +2,13 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.4.0] — pre-release
+
+- **Delete your vault from the server yourself** (Google Play requires account deletion in the app and on the web). Phone: Settings → Security & encryption → Delete vault from server, with an Export first button, a confirmation, and fingerprint/face/PIN. Web: the same button in Security, confirmed by typing DELETE (HAPUS in Indonesian). It removes the vault's records, devices and web sessions, recovery email, recovery key backup and group memberships at once. Data on the phone stays, and the phone carries on without a server. The server admin vault can't delete itself this way.
+- **Shared wallets you own are handed over, not deleted**: ownership passes to the longest-standing active admin, else member, else viewer, and the group must rotate its key. A shared wallet with nobody else active is deleted. Any group the vault leaves also requires a key rotation (this now applies when the server admin deletes a vault, too).
+- New endpoint `DELETE /v1/vault` (phone or web session). It also works for a vault that isn't activated or has expired on a paid server.
+- **When the server no longer knows the vault** (deleted from the web, or by the server admin), the phone switches to no-server mode and says so, instead of staying half-connected.
+
 ## [0.3.0] — pre-release
 
 - **Account recovery by code.** The recovery email now carries a short code (`XXXX-XXXX-XXXX-XXXX-XXXX`) to copy, plus a button. The button opens a page that shows the code with Copy, and on Android "Open in the app" fills in Restore account. The app's code field takes the code in any case, with or without dashes, or the whole link. Before, the email had only a link that opened nothing, and you had to copy the part after `#token=` yourself.
