@@ -11,6 +11,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import com.arthatis.wallet.core.isInvestment
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Add
@@ -57,7 +68,15 @@ import java.time.ZoneOffset
 /** Second line of a wallet card. The currency already shows in the amount, so cash wallets have none. */
 @Composable
 fun walletMeta(w: Wallet, ledger: Ledger? = null): String? = when (w.kind) {
-    com.arthatis.wallet.core.WalletKind.investasi -> walletKindLabel(w.kind)
+    com.arthatis.wallet.core.WalletKind.investasi -> {
+        val parent = ledger?.wallet(w.parentId)
+        val subs = ledger?.subsOf(w)?.size ?: 0
+        when {
+            parent != null -> tr("Sub-dompet ${parent.name}", "${parent.name} sub-wallet")
+            subs > 0 -> walletKindLabel(w.kind) + " · " + tr("$subs sub-dompet", if (subs == 1) "1 sub-wallet" else "$subs sub-wallets")
+            else -> walletKindLabel(w.kind)
+        }
+    }
     com.arthatis.wallet.core.WalletKind.kartu -> {
         val limit = w.creditLimitMinor?.takeIf { it > 0 }
         if (limit == null || ledger == null) walletKindLabel(w.kind)
@@ -71,17 +90,18 @@ fun walletMeta(w: Wallet, ledger: Ledger? = null): String? = when (w.kind) {
 
 @Composable
 fun lastUsed(w: Wallet, ledger: Ledger): String? {
-    val last = ledger.liveTxs.firstOrNull { it.walletId == w.id || it.toWalletId == w.id } ?: return null
+    val ids = setOf(w.id) + ledger.subsOf(w).map { it.id }
+    val last = ledger.liveTxs.firstOrNull { it.walletId in ids || it.toWalletId in ids } ?: return null
     val day = dayOf(last.occurredAt)
     return if (day == LocalDate.now(ZoneOffset.UTC)) tr("Terakhir dipakai hari ini", "Last used today") else "${tr("Terakhir dipakai", "Last used")} ${shortDate(day)}"
 }
 
 @Composable
-fun TxList(txs: List<Tx>, ledger: Ledger, vm: AppViewModel) {
+fun TxList(txs: List<Tx>, ledger: Ledger, vm: AppViewModel, walletId: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         txs.forEach { tx ->
             val cat = ledger.category(tx.categoryId)
-            TxRow(txTitle(tx, ledger), txSupporting(tx, ledger), txAmount(tx, ledger), tx.kind == EntryKind.income, categoryIcon(cat?.key ?: if (tx.kind == EntryKind.transfer) "transfer" else null)) { vm.go(Route.AddTx(editId = tx.id)) }
+            TxRow(txTitle(tx, ledger), txSupporting(tx, ledger), txAmount(tx, ledger, walletId), tx.kind == EntryKind.income, categoryIcon(cat, tx.kind == EntryKind.transfer)) { vm.go(Route.AddTx(editId = tx.id)) }
         }
     }
 }
@@ -203,9 +223,8 @@ fun HomeScreen(vm: AppViewModel) {
                 AppChip("Bareng", filter == 2, { filter = 2 })
             }
             SectionTitle(tr("Dompet", "Wallets"), tr("Lihat semua", "See all"), { vm.selectTab(Tab.Wallets) })
-            // Phones show the two wallets with the highest balance (in the main currency); tablets show all.
-            val personal = if (wide) ledger.liveWallets else com.arthatis.wallet.core.walletsByBalance(ledger.liveWallets, ledger.txs, currency, rates)
-            val shown = if (wide) personal else personal.take(2)
+            // Phones show the first two cash/investment wallets in the user's order (Dompet → Atur urutan); tablets show all.
+            val shown = if (wide) ledger.topWallets else com.arthatis.wallet.core.homeWallets(ledger.topWallets, 2)
             if (filter != 2) WalletGrid(shown, ledger, vm, wide)
             if (filter != 1) groups.filter { it.status == "active" }.forEach { g -> SharedAsWallet(g, vm) }
             AppButton(tr("Tambah dompet", "Add wallet"), { vm.go(Route.AddWallet) }, Modifier.fillMaxWidth(), style = BtnStyle.Outlined, icon = Icons.Rounded.Add)
@@ -229,7 +248,7 @@ fun HomeScreen(vm: AppViewModel) {
 @Composable
 private fun WalletGrid(wallets: List<Wallet>, ledger: Ledger, vm: AppViewModel, wide: Boolean) {
     val items: @Composable (Wallet) -> Unit = { w ->
-        WalletCard(w.name, walletMeta(w, ledger), lastUsed(w, ledger), formatMinor(walletBalance(w, ledger.txs), w.currency), walletIcon(w), tint = walletTint(w)) { vm.go(Route.WalletDetail(w.id)) }
+        WalletCard(w.name, walletMeta(w, ledger), lastUsed(w, ledger), formatMinor(ledger.totalOf(w), w.currency), walletIcon(w), tint = walletTint(w)) { vm.go(Route.WalletDetail(w.id)) }
     }
     if (wide) wallets.chunked(2).forEach { pair ->
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { pair.forEach { Column(Modifier.weight(1f)) { items(it) } }; if (pair.size == 1) Column(Modifier.weight(1f)) {} }
@@ -245,19 +264,80 @@ private fun SharedAsWallet(g: GroupSummary, vm: AppViewModel) {
     WalletCard(meta.name, tr("Bareng · ${meta.currency}", "Shared · ${meta.currency}"), tr("${g.memberCount} anggota", if (g.memberCount == 1) "1 member" else "${g.memberCount} members"), amount, iconFor("wallet"), shared = true) { vm.go(Route.BarengDetail(g.id)) }
 }
 
-/** Dompet tab: the full list (the design links "Lihat semua" here). */
+/**
+ * Dompet tab: the full list in the user's order. "Atur urutan" switches to an edit mode where each wallet is dragged
+ * up or down by its handle; Selesai saves the order (synced through `Wallet.position`).
+ */
 @Composable
 fun WalletsScreen(vm: AppViewModel) {
     val ledger by vm.ledger.collectAsState()
+    var arranging by remember { mutableStateOf(false) }
+    val order = remember { androidx.compose.runtime.mutableStateListOf<Wallet>() }
+    fun finish() { vm.saveWalletOrder(order.toList()); arranging = false }
     Column(Modifier.fillMaxSize()) {
-        TopBar(tr("Dompet", "Wallets"), actions = { AppIconButton(Icons.Rounded.Add, { vm.go(Route.AddWallet) }, description = tr("Tambah dompet", "Add wallet")) })
-        Page(center = ledger.liveWallets.isEmpty()) {
-            if (ledger.liveWallets.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada dompet", "No wallets yet"), tr("Tambahkan dompet pertamamu.", "Add your first wallet."), action = tr("Tambah dompet", "Add wallet"), onAction = { vm.go(Route.AddWallet) })
-            // Cash and investments first; credit cards (debt, not an asset) at the end.
-            ledger.liveWallets.sortedBy { it.kind.isCredit }.forEach { w ->
-                WalletCard(w.name, walletMeta(w, ledger), lastUsed(w, ledger), formatMinor(walletBalance(w, ledger.txs), w.currency), walletIcon(w), tint = walletTint(w)) { vm.go(Route.WalletDetail(w.id)) }
+        TopBar(if (arranging) tr("Atur urutan", "Arrange") else tr("Dompet", "Wallets"), actions = {
+            if (arranging) AppButton(tr("Selesai", "Done"), { finish() }, style = BtnStyle.Text, size = BtnSize.S)
+            else {
+                if (ledger.topWallets.size > 1) AppIconButton(Icons.Rounded.SwapVert, { order.clear(); order.addAll(ledger.topWallets); arranging = true }, description = tr("Atur urutan", "Arrange"))
+                AppIconButton(Icons.Rounded.Add, { vm.go(Route.AddWallet) }, description = tr("Tambah dompet", "Add wallet"))
+            }
+        })
+        if (arranging) {
+            androidx.activity.compose.BackHandler { finish() }
+            Page { WalletOrderList(order, ledger) }
+        } else Page(center = ledger.topWallets.isEmpty()) {
+            if (ledger.topWallets.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada dompet", "No wallets yet"), tr("Tambahkan dompet pertamamu.", "Add your first wallet."), action = tr("Tambah dompet", "Add wallet"), onAction = { vm.go(Route.AddWallet) })
+            // Sub-wallets live inside their investment wallet (open it to see them); the card shows the whole amount.
+            ledger.topWallets.forEach { w ->
+                WalletCard(w.name, walletMeta(w, ledger), lastUsed(w, ledger), formatMinor(ledger.totalOf(w), w.currency), walletIcon(w), tint = walletTint(w)) { vm.go(Route.WalletDetail(w.id)) }
             }
             if (ledger.liveWallets.size > 1) AppButton(tr("Transfer antar dompet", "Transfer between wallets"), { vm.go(Route.Transfer(null)) }, Modifier.fillMaxWidth(), style = BtnStyle.Tonal, icon = Icons.Rounded.SwapHoriz)
+        }
+    }
+}
+
+/** Edit mode of the Dompet tab: drag a wallet by its handle (right of the card); it swaps with a neighbour once dragged past half of it. */
+@Composable
+private fun WalletOrderList(order: androidx.compose.runtime.snapshots.SnapshotStateList<Wallet>, ledger: Ledger) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }
+    val heights = remember { mutableMapOf<String, Int>() }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    Hint(tr("Tahan dan geser ikon ⋮⋮ untuk memindahkan dompet. Dua dompet teratas (selain kartu kredit) tampil di Beranda.", "Hold and drag the ⋮⋮ handle to move a wallet. The top two wallets (other than credit cards) show on Home."))
+    order.forEach { w ->
+        androidx.compose.runtime.key(w.id) {
+            val lifted = dragging == w.id
+            Row(
+                Modifier.fillMaxWidth()
+                    .zIndex(if (lifted) 1f else 0f)
+                    .graphicsLayer { translationY = if (lifted) offset else 0f; shadowElevation = if (lifted) 12f else 0f; shape = RoundedCornerShape(Radius.medium); clip = false }
+                    .onSizeChanged { heights[w.id] = it.height },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WalletCard(w.name, walletMeta(w, ledger), null, formatMinor(ledger.totalOf(w), w.currency), walletIcon(w), Modifier.weight(1f), tint = walletTint(w))
+                Box(
+                    Modifier.size(40.dp, 56.dp).pointerInput(w.id) {
+                        detectDragGestures(
+                            onDragStart = { dragging = w.id; offset = 0f; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                            onDragEnd = { dragging = null; offset = 0f },
+                            onDragCancel = { dragging = null; offset = 0f },
+                        ) { change, amount ->
+                            change.consume()
+                            offset += amount.y
+                            val i = order.indexOfFirst { it.id == w.id }
+                            if (offset > 0 && i < order.lastIndex) {
+                                val step = (heights[order[i + 1].id] ?: 0) + gap
+                                if (offset > step / 2) { order.add(i + 1, order.removeAt(i)); offset -= step; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+                            } else if (offset < 0 && i > 0) {
+                                val step = (heights[order[i - 1].id] ?: 0) + gap
+                                if (-offset > step / 2) { order.add(i - 1, order.removeAt(i)); offset += step; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+                            }
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.DragIndicator, tr("Geser ${w.name}", "Drag ${w.name}"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
         }
     }
 }
@@ -272,10 +352,15 @@ fun WalletDetailScreen(vm: AppViewModel, id: String) {
     val today = LocalDate.now(ZoneOffset.UTC)
     val (from, until) = monthBounds(today)
     val prev = monthBounds(today.minusMonths(1))
-    val map = mapOf(wallet.id to wallet)
-    val cur = periodFlow(ledger.liveTxs, map, wallet.currency, rates, from, until)
-    val old = periodFlow(ledger.liveTxs, map, wallet.currency, rates, prev.first, prev.second)
-    val txs = ledger.liveTxs.filter { it.walletId == id || it.toWalletId == id }
+    // An investment wallet with sub-wallets counts them too: its figures and list cover the whole wallet.
+    val subs = ledger.subsOf(wallet)
+    val parent = ledger.wallet(wallet.parentId)
+    val canSplit = com.arthatis.wallet.core.canHaveSubWallets(wallet)
+    val map = (listOf(wallet) + subs).associateBy { it.id }
+    val cur = periodFlow(ledger.liveTxs.filter { it.walletId in map || it.toWalletId in map }, map, wallet.currency, rates, from, until)
+    val old = periodFlow(ledger.liveTxs.filter { it.walletId in map || it.toWalletId in map }, map, wallet.currency, rates, prev.first, prev.second)
+    val txs = ledger.liveTxs.filter { it.walletId in map || it.toWalletId in map }
+    val total = ledger.totalOf(wallet)
     val month = java.time.format.DateTimeFormatter.ofPattern("MMM", locale()).format(today)
     var dialOpen by remember { mutableStateOf(false) }
     val lastMo = tr("bln lalu", "last mo.")
@@ -286,23 +371,22 @@ fun WalletDetailScreen(vm: AppViewModel, id: String) {
     }
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(wallet.name, onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Edit, { vm.go(Route.EditWallet(wallet.id)) }, description = tr("Ubah dompet", "Edit wallet")) })
+        TopBar(wallet.name, onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Edit, { vm.go(Route.EditWallet(wallet.id)) }, description = if (parent != null) tr("Ubah sub-dompet", "Edit sub-wallet") else tr("Ubah dompet", "Edit wallet")) })
         Page {
             AppCard(padding = 20.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Hint(tr("Saldo ${wallet.name}", "${wallet.name} balance"))
-                    FitAmount(formatMinor(walletBalance(wallet, ledger.txs), wallet.currency), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
+                    FitAmount(formatMinor(total, wallet.currency), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface)
                     walletMeta(wallet, ledger)?.let { Hint(it) }
-                    // The opening balance is what the wallet held before tracking started: never income.
-                    if (wallet.openingMinor != 0L) Hint(if (wallet.kind.isCredit) tr("Tagihan awal ${formatMinor(-wallet.openingMinor, wallet.currency)} (bukan transaksi)", "Opening bill ${formatMinor(-wallet.openingMinor, wallet.currency)} (not a transaction)") else tr("Saldo awal ${formatMinor(wallet.openingMinor, wallet.currency)} (bukan pemasukan)", "Opening balance ${formatMinor(wallet.openingMinor, wallet.currency)} (not income)"))
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard(tr("Masuk $month", "Income $month"), formatMinor(cur?.incomeMinor ?: 0, wallet.currency), delta(cur?.incomeMinor, old?.incomeMinor), Modifier.weight(1f))
                 StatCard(tr("Keluar $month", "Expense $month"), formatMinor(cur?.expenseMinor ?: 0, wallet.currency), delta(cur?.expenseMinor, old?.expenseMinor), Modifier.weight(1f))
             }
+            if (canSplit) SubWalletSection(wallet, subs, total, ledger, vm)
             SectionTitle(tr("Transaksi ${wallet.name}", "${wallet.name} transactions"))
-            if (txs.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada transaksi", "No transactions yet"), tr("Transaksi di dompet ini akan muncul di sini.", "Transactions in this wallet will show up here."), ollieSize = 96.dp) else TxList(txs, ledger, vm)
+            if (txs.isEmpty()) EmptyState(Pose.Sleepy, tr("Belum ada transaksi", "No transactions yet"), tr("Transaksi di dompet ini akan muncul di sini.", "Transactions in this wallet will show up here."), ollieSize = 96.dp) else TxList(txs, ledger, vm, wallet.id)
         }
     }
         // One FAB for both actions, like Home.
@@ -310,11 +394,36 @@ fun WalletDetailScreen(vm: AppViewModel, id: String) {
         SpeedDialFab(
             actions = listOfNotNull(
                 DialAction(tr("Tambah transaksi", "Add transaction"), Icons.Rounded.Edit) { vm.go(Route.AddTx(walletId = wallet.id)) },
+                // Investments change value without a transaction: set the current value, the difference becomes an entry.
+                if (wallet.kind.isInvestment) DialAction(tr("Perbarui nilai", "Update value"), Icons.AutoMirrored.Rounded.TrendingUp) { vm.go(Route.Revalue(wallet.id)) } else null,
                 if (ledger.liveWallets.size > 1) DialAction(tr("Transfer ke dompet lain", "Transfer to another wallet"), Icons.Rounded.SwapHoriz) { vm.go(Route.Transfer(wallet.id)) } else null,
             ),
             open = dialOpen, onOpenChange = { dialOpen = it }, modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = LocalPageBottom.current).padding(16.dp),
         )
     }
+}
+
+/**
+ * Sub-wallets of an investment wallet (e.g. Binance → BTC, ETH): each with its amount and share of the whole, plus
+ * what is not allocated to any of them (the wallet's own balance; tap it to update its value).
+ */
+@Composable
+private fun SubWalletSection(wallet: Wallet, subs: List<Wallet>, total: Long, ledger: Ledger, vm: AppViewModel) {
+    SectionTitle(tr("Sub-dompet", "Sub-wallets"), tr("Tambah", "Add"), { vm.go(Route.AddSubWallet(wallet.id)) })
+    if (subs.isEmpty()) {
+        Hint(tr("Pisahkan isi ${wallet.name} per aset, misalnya BTC, ETH, atau saham. Totalnya tetap saldo ${wallet.name}.", "Split ${wallet.name} by asset, e.g. BTC, ETH or stocks. Together they stay ${wallet.name}'s balance."))
+        AppButton(tr("Tambah sub-dompet", "Add sub-wallet"), { vm.go(Route.AddSubWallet(wallet.id)) }, Modifier.fillMaxWidth(), style = BtnStyle.Outlined, icon = Icons.Rounded.Add)
+        return
+    }
+    val ofTotal = tr("dari total", "of the total")
+    fun share(minor: Long) = if (total > 0 && minor >= 0) "${minor * 100 / total}% $ofTotal" else null
+    subs.forEach { s ->
+        val bal = walletBalance(s, ledger.txs)
+        WalletCard(s.name, share(bal), null, formatMinor(bal, s.currency), walletIcon(s), tint = walletTint(s)) { vm.go(Route.WalletDetail(s.id)) }
+    }
+    val own = walletBalance(wallet, ledger.txs)
+    val tapToUpdate = tr("Ketuk untuk perbarui nilai", "Tap to update its value")
+    WalletCard(tr("Belum dialokasikan", "Not allocated"), share(own) ?: tapToUpdate, null, formatMinor(own, wallet.currency), iconFor("wallet")) { vm.go(Route.Revalue(wallet.id)) }
 }
 
 @Composable

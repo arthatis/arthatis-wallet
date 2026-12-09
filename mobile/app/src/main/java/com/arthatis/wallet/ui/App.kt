@@ -79,7 +79,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                 // Scrolling pages draw edge to edge down to the bottom (behind the nav bar / gesture bar) and reserve that
                 // space at the end of their content instead, so nothing is clipped by a padded box above the bar.
                 // Screens with controls pinned to the bottom (keypad, chat input, onboarding buttons) keep the inset padding.
-                val pinned = route is Route.AddTx || route is Route.Transfer || route == Route.Chat || route == Route.Welcome || route == Route.Onboarding || route == Route.Restore || route == Route.Loading
+                val pinned = route is Route.AddTx || route is Route.Revalue || route is Route.Transfer || route == Route.Chat || route == Route.Welcome || route == Route.Onboarding || route == Route.Restore || route == Route.Loading
                 val navInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val pageBottom = when { route == Route.Main -> padding.calculateBottomPadding(); pinned -> 0.dp; else -> navInset }
                 androidx.compose.runtime.CompositionLocalProvider(LocalPageBottom provides pageBottom) {
@@ -114,6 +114,8 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                             is Route.AddTx -> AddTxScreen(vm, r)
                             Route.Receipt -> ReceiptScreen(vm)
                             Route.AddWallet -> AddWalletScreen(vm)
+                            is Route.AddSubWallet -> AddWalletScreen(vm, parentId = r.parentId)
+                            is Route.Revalue -> RevalueScreen(vm, r.walletId)
                             is Route.Transfer -> AddTxScreen(vm, Route.AddTx(walletId = r.fromId, kind = com.arthatis.wallet.core.EntryKind.transfer))
                             Route.Chat -> ChatScreen(vm)
                             is Route.BarengDetail -> BarengDetailScreen(vm, r.id)
@@ -128,6 +130,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
                             is Route.EditWallet -> AddWalletScreen(vm, r.id)
                             is Route.RecurringForm -> RecurringFormScreen(vm, r.id)
                             Route.Categories -> CategoriesScreen(vm)
+                            is Route.CategoryForm -> CategoryFormScreen(vm, r)
                             Route.Currencies -> CurrencyScreen(vm)
                             Route.AiSettings -> AiSettingsScreen(vm)
                             Route.Budgets -> BudgetsScreen(vm)

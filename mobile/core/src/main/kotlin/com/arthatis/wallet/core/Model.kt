@@ -49,23 +49,29 @@ data class Wallet(
     val creditLimitMinor: Long? = null,
     /** Credit cards only: bill due day of the month (1–31; past the month's end = its last day). */
     val dueDay: Int? = null,
+    /**
+     * Set on a sub-wallet: the investment wallet it belongs to (one level only; same kind and currency as the parent).
+     * A parent shows its own balance ("not allocated") plus its sub-wallets'; [position] orders subs within the parent.
+     */
+    val parentId: String? = null,
 ) : Syncable
 
 @Serializable
 data class Category(
     override val id: String,
-    /** Set for design defaults; they can be hidden but not deleted. */
+    /** Set for defaults (stable across installs). Defaults behave exactly like user categories. */
     val key: String? = null,
     val name: String,
     val kind: EntryKind,
     val color: String,
+    /** No longer used: kept so older records still parse. Every live category is shown. */
     val hidden: Boolean = false,
     val position: Int = 0,
     override val updatedAt: Long,
     override val deletedAt: Long? = null,
     /** Set for sub-categories: the parent category. Sub-categories inherit the parent's color and have no icon. */
     val parentId: String? = null,
-    /** Optional icon name chosen on the web (e.g. "restaurant"); the phone keeps it so a sync never drops it. */
+    /** One of [categoryIconKeys]; null = the default's icon (see [categoryIconKey]). Sub-categories have none. */
     val icon: String? = null,
 ) : Syncable
 
@@ -155,51 +161,86 @@ object Entity {
     const val BUDGET = "budget"
 }
 
-/** A default category ([parent] null) or sub-category ([parent] = parent's key). Keys are stable across installs. */
-data class DefaultCategory(val key: String, val name: String, val kind: EntryKind, val color: String, val parent: String? = null)
+/**
+ * A default category ([parent] null) or sub-category ([parent] = parent's key). Keys are stable across installs.
+ * [icon] is one of [categoryIconKeys] (roots only; sub-categories show their root's icon).
+ */
+data class DefaultCategory(val key: String, val name: String, val kind: EntryKind, val color: String, val parent: String? = null, val icon: String? = null)
 
-/** Keys of the 0.0.5 defaults. They are replaced by [defaultCategories] and hidden (not deleted), so old transactions keep their category. */
+/** Keys of the 0.0.5 defaults. Replaced by [defaultCategories]; see [retiredCategoryKeys]. */
 val legacyCategoryKeys = setOf("food", "shopping", "bills", "transport", "fuel", "fun", "home", "health", "salary", "other_income", "transfer")
 
-private val categoryPalette = listOf("#1B6D35", "#6750A4", "#8B5000", "#3A646F", "#00696E", "#B3261E", "#506352", "#717970")
+/**
+ * Keys that were defaults once and are not any more (0.0.5 list + income/transfer entries of the 30 Nov 2026 list).
+ * On start they are deleted when nothing uses them; a used one stays as an ordinary category the user can delete.
+ */
+val retiredCategoryKeys: Set<String> = legacyCategoryKeys + setOf(
+    "inc:hiburan", "inc:hiburan/hobi", "inc:keluarga/kebutuhan-orang-tua", "inc:pendidikan/uang-sekolah-kuliah",
+    "inc:tabungan", "inc:tabungan/investasi", "inc:tagihan", "inc:tagihan/asuransi", "inc:titipan-pembayaran-pinjaman", "inc:lainnya/pelunasan",
+    "trf:pembayaran-pinjaman", "trf:tabungan/investasi", "trf:tagihan", "trf:tagihan/kartu-kredit", "trf:titipan-pembayaran-pinjaman",
+    "trf:lainnya/pelunasan", "trf:lainnya/tarik-tunai", "trf:lainnya/top-up",
+)
+
+/** Colours a category can take (defaults cycle through them; the category form offers the same list). */
+val categoryColors = listOf("#1B6D35", "#6750A4", "#8B5000", "#3A646F", "#00696E", "#B3261E", "#506352", "#717970")
+
+/** Icon keys a category can use. The phone (ui/Molecules.kt) and the web (ui.ts) draw the same meanings. */
+val categoryIconKeys = listOf(
+    "food", "shopping", "bills", "transport", "entertainment", "home", "health", "credit", "savings", "gift",
+    "cash", "transfer", "work", "store", "trending", "school", "refund", "loan", "bank", "topup",
+)
 
 private fun slugOf(name: String) = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
-/** Default categories and sub-categories (user list, 30 Nov 2026). Sub-categories are optional when recording. */
+/** [color] pins a root's colour; the rest cycle through [categoryColors] in list order (so adding a root later keeps the others' colours). */
+private class Root(val kind: EntryKind, val name: String, val icon: String, val subs: List<String>, val color: String? = null)
+
+/**
+ * Default categories and sub-categories. Expense: user list of 30 Nov 2026. Income and transfer: reviewed list of
+ * 9 Dec 2026. Sub-categories are optional when recording. Defaults and user categories behave the same: both can be
+ * renamed, recoloured, given another icon and deleted.
+ */
 val defaultCategories: List<DefaultCategory> = buildList {
+    val e = EntryKind.expense; val i = EntryKind.income; val t = EntryKind.transfer
     val tree = listOf(
-        Triple(EntryKind.expense, "Acara Sosial", listOf("Amal & Donasi", "Hadiah", "Pemakaman", "Pernikahan")),
-        Triple(EntryKind.expense, "Belanja", listOf("Belanja Bulanan", "Fashion", "Gadget & Elektronik")),
-        Triple(EntryKind.expense, "Cicilan", listOf("Kendaraan", "Pinjaman", "Rumah")),
-        Triple(EntryKind.expense, "Hiburan", listOf("Film/Musik", "Games", "Hobi", "Konser", "Layanan Streaming", "Liburan", "Nongkrong")),
-        Triple(EntryKind.expense, "Keluarga", listOf("Asisten Rumah Tangga", "Kebutuhan Anak", "Kebutuhan Orang Tua", "Laundry", "Peliharaan", "Renovasi")),
-        Triple(EntryKind.expense, "Kesehatan", listOf("Biaya Dokter", "Gym/Fitness", "Obat", "Olahraga", "Perawatan Diri")),
-        Triple(EntryKind.expense, "Makanan & Minuman", listOf("Kafe", "Pesanan Makanan", "Restoran")),
-        Triple(EntryKind.expense, "Pembayaran Pinjaman", emptyList()),
-        Triple(EntryKind.expense, "Pendidikan", listOf("Buku", "Uang Sekolah/Kuliah")),
-        Triple(EntryKind.expense, "Tagihan", listOf("Air", "Asuransi", "Biaya Pemeliharaan", "Gas", "Internet", "Kartu Kredit", "Langganan", "Listrik", "Pulsa & Data", "Sewa", "TV Kabel", "Telepon Rumah")),
-        Triple(EntryKind.expense, "Transportasi", listOf("Bensin", "Biaya Parkir", "Servis Kendaraan", "Taksi/Ojol", "Tiket Perjalanan", "Transportasi Publik")),
-        Triple(EntryKind.expense, "Lainnya", listOf("Biaya", "Pajak", "Pelunasan", "Uang Keluar")),
-        Triple(EntryKind.income, "Acara Sosial", listOf("Hadiah", "Pemakaman", "Pernikahan")),
-        Triple(EntryKind.income, "Hiburan", listOf("Hobi")),
-        Triple(EntryKind.income, "Keluarga", listOf("Kebutuhan Orang Tua")),
-        Triple(EntryKind.income, "Pendidikan", listOf("Uang Sekolah/Kuliah")),
-        Triple(EntryKind.income, "Tabungan", listOf("Investasi")),
-        Triple(EntryKind.income, "Tagihan", listOf("Asuransi")),
-        Triple(EntryKind.income, "Titipan Pembayaran Pinjaman", emptyList()),
-        Triple(EntryKind.income, "Lainnya", listOf("Pelunasan")),
-        Triple(EntryKind.transfer, "Cicilan", listOf("Kendaraan", "Pinjaman", "Rumah")),
-        Triple(EntryKind.transfer, "Pembayaran Pinjaman", emptyList()),
-        Triple(EntryKind.transfer, "Tabungan", listOf("Dana Darurat", "Investasi", "Liburan", "Pendidikan", "Pensiun", "Rumah/Apartemen")),
-        Triple(EntryKind.transfer, "Tagihan", listOf("Kartu Kredit")),
-        Triple(EntryKind.transfer, "Titipan Pembayaran Pinjaman", emptyList()),
-        Triple(EntryKind.transfer, "Lainnya", listOf("Pelunasan", "Tarik Tunai", "Top Up")),
+        Root(e, "Acara Sosial", "gift", listOf("Amal & Donasi", "Hadiah", "Pemakaman", "Pernikahan")),
+        Root(e, "Belanja", "shopping", listOf("Belanja Bulanan", "Fashion", "Gadget & Elektronik")),
+        Root(e, "Cicilan", "credit", listOf("Kendaraan", "Pinjaman", "Rumah")),
+        Root(e, "Hiburan", "entertainment", listOf("Film/Musik", "Games", "Hobi", "Konser", "Layanan Streaming", "Liburan", "Nongkrong")),
+        Root(e, "Keluarga", "home", listOf("Asisten Rumah Tangga", "Kebutuhan Anak", "Kebutuhan Orang Tua", "Laundry", "Peliharaan", "Renovasi")),
+        Root(e, "Kesehatan", "health", listOf("Biaya Dokter", "Gym/Fitness", "Obat", "Olahraga", "Perawatan Diri")),
+        Root(e, "Makanan & Minuman", "food", listOf("Kafe", "Pesanan Makanan", "Restoran")),
+        Root(e, "Pembayaran Pinjaman", "loan", emptyList()),
+        Root(e, "Pendidikan", "school", listOf("Buku", "Uang Sekolah/Kuliah")),
+        Root(e, "Tagihan", "bills", listOf("Air", "Asuransi", "Biaya Pemeliharaan", "Gas", "Internet", "Kartu Kredit", "Langganan", "Listrik", "Pulsa & Data", "Sewa", "TV Kabel", "Telepon Rumah")),
+        Root(e, "Transportasi", "transport", listOf("Bensin", "Biaya Parkir", "Servis Kendaraan", "Taksi/Ojol", "Tiket Perjalanan", "Transportasi Publik")),
+        // Added 9 Dec 2026 for sub-wallet revaluation (a value decrease is an expense).
+        Root(e, "Investasi", "trending", listOf("Penurunan Nilai"), color = "#00696E"),
+        Root(e, "Lainnya", "cash", listOf("Biaya", "Pajak", "Pelunasan", "Uang Keluar")),
+        Root(i, "Gaji", "work", listOf("Gaji Pokok", "Tunjangan", "Lembur", "THR", "Bonus")),
+        Root(i, "Usaha & Freelance", "store", listOf("Penjualan", "Jasa/Proyek", "Komisi", "Hasil Hobi")),
+        Root(i, "Investasi", "trending", listOf("Dividen", "Bunga/Bagi Hasil", "Keuntungan Jual", "Sewa Properti", "Kenaikan Nilai")),
+        Root(i, "Acara Sosial", "gift", listOf("Hadiah", "Angpao", "Pernikahan", "Pemakaman")),
+        Root(i, "Keluarga", "home", listOf("Dari Orang Tua", "Dari Pasangan", "Uang Saku")),
+        Root(i, "Pengembalian Dana", "refund", listOf("Refund", "Cashback", "Reimburse", "Klaim Asuransi")),
+        Root(i, "Pendidikan", "school", listOf("Beasiswa")),
+        Root(i, "Pinjaman", "loan", listOf("Pinjaman Diterima", "Titipan Pembayaran Pinjaman", "Pelunasan Piutang")),
+        Root(i, "Lainnya", "cash", listOf("Penjualan Barang", "Uang Masuk")),
+        Root(t, "Antar Rekening", "bank", listOf("Pindah Dana", "Tarik Tunai", "Setor Tunai")),
+        Root(t, "Top Up", "topup", listOf("E-Wallet", "Kartu Uang Elektronik", "Saldo Aplikasi")),
+        Root(t, "Tabungan", "savings", listOf("Dana Darurat", "Liburan", "Pendidikan", "Pensiun", "Rumah/Apartemen")),
+        Root(t, "Investasi", "trending", listOf("Beli Investasi", "Cairkan Investasi")),
+        Root(t, "Kartu Kredit", "credit", listOf("Bayar Tagihan Kartu")),
+        Root(t, "Cicilan", "credit", listOf("Kendaraan", "Pinjaman", "Rumah")),
+        Root(t, "Pinjaman", "loan", listOf("Pembayaran Pinjaman", "Titipan Pembayaran Pinjaman", "Pelunasan")),
+        Root(t, "Lainnya", "transfer", emptyList()),
     )
     val prefix = mapOf(EntryKind.expense to "exp", EntryKind.income to "inc", EntryKind.transfer to "trf")
-    tree.forEachIndexed { index, (kind, name, subs) ->
-        val key = "${prefix[kind]}:${slugOf(name)}"
-        val color = categoryPalette[index % categoryPalette.size]
-        add(DefaultCategory(key, name, kind, color))
-        subs.forEach { add(DefaultCategory("$key/${slugOf(it)}", it, kind, color, parent = key)) }
+    var cycle = 0
+    tree.forEach { root ->
+        val key = "${prefix[root.kind]}:${slugOf(root.name)}"
+        val color = root.color ?: categoryColors[cycle++ % categoryColors.size]
+        add(DefaultCategory(key, root.name, root.kind, color, icon = root.icon))
+        root.subs.forEach { add(DefaultCategory("$key/${slugOf(it)}", it, root.kind, color, parent = key)) }
     }
 }

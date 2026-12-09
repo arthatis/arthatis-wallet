@@ -1,7 +1,7 @@
 // Chat AI on the web. Gemini Nano is phone-only; here the answer comes from the user's own server (Ollama) or their own API key.
 // Both leave the browser, so both are opt-in and clearly labelled. Output is a text answer or a draft the user confirms.
 import * as C from "./crypto";
-import { Rates, balance, flow, formatMinor, live, monthRange, spendByCategory, toMinor, type Ledger } from "./model";
+import { Rates, balance, canHaveSubs, flow, formatMinor, live, monthRange, spendByCategory, subWallets, toMinor, topWallets, walletTotal, type Ledger } from "./model";
 import { session } from "./session";
 import { loadSecret, saveSecret } from "./storage";
 
@@ -24,6 +24,9 @@ const WORDS: Record<string, string> = {
   listrik: "exp:tagihan", pln: "exp:tagihan", bill: "exp:tagihan", tagihan: "exp:tagihan", sewa: "exp:tagihan", rent: "exp:tagihan",
   netflix: "exp:hiburan", movie: "exp:hiburan", bioskop: "exp:hiburan",
   obat: "exp:kesehatan", dokter: "exp:kesehatan", apotek: "exp:kesehatan", kesehatan: "exp:kesehatan",
+  gaji: "inc:gaji", salary: "inc:gaji", bonus: "inc:gaji",
+  dividen: "inc:investasi", dividend: "inc:investasi",
+  refund: "inc:pengembalian-dana", cashback: "inc:pengembalian-dana", reimburse: "inc:pengembalian-dana",
 };
 
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -53,9 +56,9 @@ export function parseDraft(text: string, l: Ledger, currency: string): Draft | n
   const mult = { jt: 1e6, juta: 1e6, rb: 1e3, ribu: 1e3, k: 1e3 }[(m[2] ?? "").toLowerCase() as "k"] ?? 1;
   const transfer = parseTransfer(text, l, (cur) => toMinor(parseFloat(m[1]!.replace(",", ".")) * mult, cur || currency)); if (transfer) return transfer;
   const lower = text.toLowerCase(); const key = Object.entries(WORDS).find(([w]) => lower.includes(w))?.[1];
-  // Same as the phone's parseChat: visible roots only; a keyword picks by key, otherwise a root whose name appears in the sentence.
+  // Same as the phone's parseChat: live roots; a keyword picks by key, otherwise a root whose name appears in the sentence.
   // Transfer roots are left out here, since a draft without a destination wallet cannot be saved as a transfer.
-  const roots = live(l.categories).filter((c) => !c.parentId && !c.hidden && c.kind !== "transfer");
+  const roots = live(l.categories).filter((c) => !c.parentId && c.kind !== "transfer");
   const cat = (key ? roots.find((c) => c.key === key) : undefined) ?? roots.find((c) => lower.includes(c.name.toLowerCase()));
   if (!cat) return null;
   const wallet = matchWallet(lower, l) ?? live(l.wallets)[0]; if (!wallet) return null;
@@ -68,7 +71,12 @@ export function facts(l: Ledger, rates: Rates, currency: string): string {
   const top = spendByCategory(l, currency, rates, ms, me).slice(0, 5).map((s) => `${l.categories.find((c) => c.id === s.categoryId)?.name ?? "?"} ${f(s.minor)}`).join(", ");
   const budgets = live(l.budgets).map((bd) => { const spent = spendByCategory(l, currency, rates, ms, me).find((s) => s.categoryId === bd.categoryId)?.minor ?? 0; return `${l.categories.find((c) => c.id === bd.categoryId)?.name ?? "?"} spent ${f(spent)} of ${f(bd.monthlyMinor)}`; }).join("; ");
   const total = live(l.wallets).reduce((n, w) => n + (rates.convert(balance(w, l.txs), w.currency, currency) ?? 0), 0);
-  const wallets = live(l.wallets).map((w) => `${w.name} (${w.kind}) ${formatMinor(balance(w, l.txs), w.currency)}`).join(", ");
+  // Investment wallets list their sub-wallets and what is not allocated; the shown amount is the wallet's total.
+  const wallets = topWallets(l.wallets).map((w) => {
+    const subs = canHaveSubs(w) ? subWallets(w, l.wallets) : [];
+    const parts = subs.length ? ` [${[...subs.map((s) => `${s.name} ${formatMinor(balance(s, l.txs), s.currency)}`), `not allocated ${formatMinor(balance(w, l.txs), w.currency)}`].join(", ")}]` : "";
+    return `${w.name} (${w.kind}) ${formatMinor(walletTotal(w, l.wallets, l.txs), w.currency)}${parts}`;
+  }).join(", ");
   const history = [1, 2, 3, 4, 5, 6].map((back) => {
     const [s, e] = monthRange(now.getUTCFullYear(), now.getUTCMonth() - back); const fl = flow(l, currency, rates, s, e);
     if (!fl.income && !fl.expense) return "";

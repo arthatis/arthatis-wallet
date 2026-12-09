@@ -2,6 +2,22 @@
 
 Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-release: not on the Play Store, not audited, and the APKs are signed with a debug key.
 
+## [0.6.0] — pre-release
+
+- **Web dashboard: smaller summary cards.** The Total balance and Bareng cards are about a third shorter and no longer stretch to match each other. Under the balance: net for the month, number of wallets, and the biggest spending category. The Bareng list is more compact.
+
+## [0.5.0] — pre-release
+
+- **Categories have three tabs: Income, Expense and Transfer** (phone and web). Each kind keeps its own list, so the same name can exist in two kinds without mixing them up.
+- **Default and your own categories are equal.** The hide switch is gone. Every category, default or yours, can be renamed, given an icon and a colour (20 icons, 8 colours), and deleted for good. A sub-category takes its parent's colour and icon.
+- **Deleting a category that is in use asks for a replacement** of the same kind: its transactions, recurring entries and budget move there, and its sub-categories are deleted with it. Deleting a sub-category keeps its transactions in the parent. An unused category just asks to confirm.
+- **Fuller default Income and Transfer lists.** Income: Salary, Business & freelance, Investment, Social events, Family, Refunds, Education, Loans, Other. Transfer: Between accounts, Top up, Savings, Investment, Credit card, Installments, Loans, Other, each with sub-categories. Expense is unchanged. Old defaults that are no longer in the list are removed when nothing uses them; one that is still used stays as an ordinary category you can delete. Chat AI understands salary, dividend, refund and cashback.
+- **Arrange your wallets.** Phone: Wallets → the arrange button, then drag each wallet up or down by its handle and tap Done. Web: Wallets → Arrange, then drag and drop (arrow keys work on the handle too). The order syncs between devices. Credit cards can go anywhere; a new wallet goes just above the first card and a new card at the bottom.
+- **Home follows your order**: the phone shows the first two wallets other than credit cards, the web dashboard the first three, instead of the ones with the highest balance.
+- **Sub-wallets for investment wallets** (phone and web). Split an investment wallet by asset, e.g. Binance into BTC, ETH and XRP. Each sub-wallet holds an amount in the parent's currency; the parent shows the sum of its sub-wallets plus what is not allocated. Entries and transfers can use a sub-wallet, including transfers between sub-wallets. **Update value** records the change as a "value adjustment": a gain as income (Investment › Value increase), a loss as an expense (new default: Investment › Value decrease). Deleting a sub-wallet moves its entries and starting value to the parent, so the parent's balance stays the same. Reports list sub-wallets under their parent; CSV writes them as `Parent / Sub`.
+- **Transfers need a category**, like income and expenses (phone and web). Save stays off until one is picked; with no transfer category at all, add one first in Settings → Categories. A transfer from Chat AI goes under your first transfer category. Older transfers without one keep it until you edit them.
+- **Fix: transfers between currencies.** Editing a saved transfer on the phone added a second transfer priced at today's API rate instead of changing the first, so an "amount received" was lost. It now edits the same transfer and opens with the amount received and fee as saved. In the receiving wallet's list a transfer now shows what it received, in that wallet's currency, and the phone and web lists add "received …" under a transfer between currencies.
+
 ## [0.4.0] — pre-release
 
 - **Delete your vault from the server yourself** (Google Play requires account deletion in the app and on the web). Phone: Settings → Security & encryption → Delete vault from server, with an Export first button, a confirmation, and fingerprint/face/PIN. Web: the same button in Security, confirmed by typing DELETE (HAPUS in Indonesian). It removes the vault's records, devices and web sessions, recovery email, recovery key backup and group memberships at once. Data on the phone stays, and the phone carries on without a server. The server admin vault can't delete itself this way.

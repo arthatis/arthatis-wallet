@@ -63,7 +63,9 @@ fun buildReport(wallets: List<Wallet>, txs: List<Tx>, currency: String, rates: R
             ReportGroup(kind, id, items.sumOf { value(it) ?: return null }, items)
         }.sortedByDescending { it.totalMinor }
     }
-    val walletLines = live.map { w ->
+    // Each sub-wallet right after its parent; anything left over (an orphan from a sync race) at the end.
+    val ordered = topWallets(live).flatMap { listOf(it) + subWallets(it, live) }.let { it + live.filter { w -> w !in it } }
+    val walletLines = ordered.map { w ->
         var into = 0L; var out = 0L
         for (tx in inRange) {
             when (tx.kind) {

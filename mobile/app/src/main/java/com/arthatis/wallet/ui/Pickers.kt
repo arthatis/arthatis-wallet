@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.arthatis.wallet.core.Wallet
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.arthatis.wallet.core.formatMinor
 import com.arthatis.wallet.core.walletBalance
 import com.arthatis.wallet.data.Ledger
@@ -30,12 +32,17 @@ import com.arthatis.wallet.data.Ledger
 @Composable
 fun WalletPicker(selected: Wallet?, ledger: Ledger, onSelect: (Wallet) -> Unit, exclude: String? = null, placeholder: String = tr("Pilih dompet", "Choose wallet"), compact: Boolean = false) {
     var open by remember { mutableStateOf(false) }
+    // A wallet with sub-wallets is picked for its own part ("not allocated"); its subs are listed under it.
+    @Composable fun ownLabel(w: Wallet) = if (ledger.subsOf(w).isNotEmpty()) tr("Belum dialokasikan", "Not allocated") else walletMeta(w)
     if (selected == null) AppButton(placeholder, { open = true }, Modifier, style = BtnStyle.Outlined)
-    else WalletCard(selected.name, walletMeta(selected), lastUsed(selected, ledger), formatMinor(walletBalance(selected, ledger.txs), selected.currency), walletIcon(selected), tint = walletTint(selected), compact = compact) { open = true }
+    else WalletCard(walletLabel(selected, ledger), ownLabel(selected), lastUsed(selected, ledger), formatMinor(walletBalance(selected, ledger.txs), selected.currency), walletIcon(selected), tint = walletTint(selected), compact = compact) { open = true }
     if (open) ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ledger.liveWallets.filter { it.id != exclude }.forEach { w ->
-                WalletCard(w.name, walletMeta(w), null, formatMinor(walletBalance(w, ledger.txs), w.currency), walletIcon(w), tint = walletTint(w)) { onSelect(w); open = false }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ledger.topWallets.forEach { w ->
+                if (w.id != exclude) WalletCard(w.name, ownLabel(w), null, formatMinor(walletBalance(w, ledger.txs), w.currency), walletIcon(w), tint = walletTint(w)) { onSelect(w); open = false }
+                ledger.subsOf(w).filter { it.id != exclude }.forEach { s ->
+                    WalletCard(s.name, tr("Sub-dompet ${w.name}", "${w.name} sub-wallet"), null, formatMinor(walletBalance(s, ledger.txs), s.currency), walletIcon(s), Modifier.padding(start = 24.dp), tint = walletTint(s)) { onSelect(s); open = false }
+                }
             }
         }
     }
@@ -66,7 +73,7 @@ fun DateChip(millis: Long, onPick: (Long) -> Unit) {
 fun CategoryPicker(ledger: Ledger, kind: com.arthatis.wallet.core.EntryKind, categoryId: String?, subCategoryId: String?, onCategory: (String) -> Unit, onSubCategory: (String?) -> Unit) {
     ChipRow {
         ledger.rootCategories(kind).forEach { c ->
-            AppChip(categoryName(c), categoryId == c.id, { if (categoryId != c.id) { onCategory(c.id); onSubCategory(null) } }, leading = categoryIcon(c.key))
+            AppChip(categoryName(c), categoryId == c.id, { if (categoryId != c.id) { onCategory(c.id); onSubCategory(null) } }, leading = categoryIcon(c))
         }
     }
     val subs = ledger.subCategories(categoryId)

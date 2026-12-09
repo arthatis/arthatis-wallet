@@ -2,9 +2,10 @@ import * as C from "./crypto";
 import { barChart, donut, lineChart } from "./charts";
 import {
   ENTITY, Rates, balance, buildTransfer, editTransfer, evaluate, evaluateAmount, amountText, WALLET_ICONS, WALLET_COLORS, walletIconKey, formatCompact, compactOf, flow, formatMinor, live, monthRange, newId, pairKey, spendByCategory, toCsv, toMinor, totalBalance, dayStart,
-  CURRENCIES, csvToArchive, reconcileCsv, type ArchiveData, type Category, type EntryKind, type Frequency, type Ledger, type Recurring, type Tx, type Wallet, type WalletKind,
+  CURRENCIES, csvToArchive, reconcileCsv, homeWallets, walletInsertion, walletPositionWrites, topWallets, subWallets, walletTotal, canHaveSubs, walletPath,
+  nextSubPosition, revaluation, subWalletDeletion, moveItem, REVALUATION_CATEGORIES, type ArchiveData, type Category, type EntryKind, type Frequency, type Ledger, type Recurring, type Tx, type Wallet, type WalletKind,
 } from "./model";
-import { CATEGORY_COLORS, CATEGORY_ICONS, categoryIconName, categoryLabel, categoryWrites, rootCategories, rootEdit, subCategories, type CategoryIcon } from "./categories";
+import { CATEGORY_COLORS, CATEGORY_ICONS, categoryDeletion, categoryIconName, categoryLabel, categoryUsage, categoryWrites, nextCategoryPosition, replacementCategories, rootCategories, rootEdit, subCategories, usedCategoryIds, type CategoryIcon } from "./categories";
 import { session } from "./session";
 import { categoryIcon, confirmDialog, dialog, download, emptyState, esc, field, icon, lang, select, t, toast } from "./ui";
 import { fetchRates } from "./rates";
@@ -38,23 +39,41 @@ export function txRow(tx: Tx, l: Ledger, edit = true): string {
   const title = tx.note || (tx.kind === "transfer" ? t("Transfer", "Transfer") : label);
   const to = tx.toWalletId ? l.wallets.find((x) => x.id === tx.toWalletId) : undefined;
   const fee = tx.feeMinor ? ` · fee ${formatMinor(tx.feeMinor, to?.currency ?? cur)}` : "";
-  const sub = tx.kind === "transfer" ? `${w?.name ?? "?"} → ${to?.name ?? "?"}${fee} · ${dateShort(tx.occurredAt)}` : `${label} · ${w?.name ?? "?"} · ${dateShort(tx.occurredAt)}`;
+  // Cross-currency transfer: what the destination got, in its own currency (net of the fee).
+  const received = tx.kind === "transfer" && to && to.currency !== cur && tx.toAmountMinor != null ? ` · ${t("diterima", "received")} ${formatMinor(tx.toAmountMinor, to.currency)}` : "";
+  const name = (x?: Wallet) => (x ? walletPath(x, l.wallets) : "?");
+  const sub = tx.kind === "transfer" ? `${name(w)} → ${name(to)}${received}${fee} · ${dateShort(tx.occurredAt)}` : `${label} · ${name(w)} · ${dateShort(tx.occurredAt)}`;
   return `<${edit ? `button data-act="edit-tx" data-id="${tx.id}"` : "div"} class="row"><span class="icon">${iconFor(c)}</span><span class="texts"><b>${esc(title)}</b><span class="muted small">${esc(sub)}</span></span><span class="amount ${tx.kind === "income" ? "in" : ""}">${esc(formatMinor(tx.amountMinor, cur, sign(tx.kind)))}</span></${edit ? "button" : "div"}>`;
 }
 
-/** Cash/investment wallets by balance (in the main currency), highest first, then credit cards. Same as the phone. */
-function byBalance(ws: Wallet[], l: Ledger, currency: string, rates: Rates): Wallet[] {
-  const v = (w: Wallet) => { const b = balance(w, l.txs); return rates.convert(b, w.currency, currency) ?? b; };
-  return [...ws.filter((w) => w.kind !== "kartu").sort((a, b) => v(b) - v(a)), ...ws.filter((w) => w.kind === "kartu")];
-}
+const walletTile = (w: Wallet) => { const key = walletIconKey(w); return `<span class="icon${w.color ? " tinted" : ""}"${w.color ? ` style="--wc:${esc(w.color)}"` : ""}>${icon(key === "wallet" ? "wallet" : "wi_" + key)}</span>`; };
+const subCount = (n: number) => t(`${n} sub-dompet`, n === 1 ? "1 sub-wallet" : `${n} sub-wallets`);
 
-function walletRow(w: Wallet, l: Ledger): string {
-  const key = walletIconKey(w); const tint = w.color ? ` style="--wc:${esc(w.color)}"` : "";
+/** A top-level wallet. An investment wallet shows its total (own + sub-wallets) and opens its detail page. */
+function walletRow(w: Wallet, l: Ledger, edit = true): string {
   // The amount already shows the currency; cash wallets get no second line.
   const left = w.kind === "kartu" && w.creditLimitMinor ? w.creditLimitMinor + Math.min(0, balance(w, l.txs)) : null;
-  const meta = typeOf(w.kind) === "biasa" ? "" : left !== null ? `${kindLabel(w.kind)} · ${t("sisa limit", "limit left")} ${formatCompact(left, w.currency)}` : kindLabel(w.kind);
-  return `<button class="row wallet" data-act="edit-wallet" data-id="${w.id}"><span class="icon${w.color ? " tinted" : ""}"${tint}>${icon(key === "wallet" ? "wallet" : "wi_" + key)}</span><span class="texts"><b>${esc(w.name)}</b>${meta ? `<span class="muted small">${esc(meta)}</span>` : ""}</span><span class="amount">${amt(formatMinor(balance(w, l.txs), w.currency))}</span></button>`;
+  const subs = canHaveSubs(w) ? subWallets(w, l.wallets).length : 0;
+  const meta = typeOf(w.kind) === "biasa" ? "" : left !== null ? `${kindLabel(w.kind)} · ${t("sisa limit", "limit left")} ${formatCompact(left, w.currency)}` : subs ? `${kindLabel(w.kind)} · ${subCount(subs)}` : kindLabel(w.kind);
+  const inner = `${walletTile(w)}<span class="texts"><b>${esc(w.name)}</b>${meta ? `<span class="muted small">${esc(meta)}</span>` : ""}</span><span class="amount">${amt(formatMinor(walletTotal(w, l.wallets, l.txs), w.currency))}</span>`;
+  return edit ? `<button class="row wallet" data-act="${canHaveSubs(w) ? "open-wallet" : "edit-wallet"}" data-id="${w.id}">${inner}</button>` : `<div class="row wallet">${inner}</div>`;
 }
+
+/**
+ * Wallet picker: wallets in the user's order; an investment wallet with sub-wallets becomes an <optgroup> holding the
+ * parent itself ("not allocated") and its subs. Same order as the phone's WalletPicker.
+ */
+function walletSelect(name: string, label: string, l: Ledger, value: string): string {
+  const opt = (w: Wallet, text: string) => `<option value="${esc(w.id)}" ${w.id === value ? "selected" : ""}>${esc(`${text} · ${w.currency}`)}</option>`;
+  const body = topWallets(l.wallets).map((w) => {
+    const subs = canHaveSubs(w) ? subWallets(w, l.wallets) : [];
+    if (!subs.length) return opt(w, w.name);
+    return `<optgroup label="${esc(w.name)}">${opt(w, `${w.name} · ${t("Belum dialokasikan", "Not allocated")}`)}${subs.map((s) => opt(s, `${w.name} / ${s.name}`)).join("")}</optgroup>`;
+  }).join("");
+  return `<div class="field"><label for="f-${name}">${esc(label)}</label><select id="f-${name}" name="${name}">${body}</select></div>`;
+}
+/** First wallet the pickers offer (top-level order). */
+const firstWallet = (l: Ledger) => topWallets(l.wallets)[0];
 
 /** Money that falls back to its compact form (`Rp4,1k`) when it does not fit; see fitAmounts() in ui.ts. */
 const amt = (full: string) => { const c = compactOf(full); return c ? `<span class="amt" data-full="${esc(full)}" data-compact="${esc(c)}">${esc(full)}</span>` : esc(full); };
@@ -83,14 +102,19 @@ export function dashboard(c: Ctx): string {
   const wallets = live(l.wallets); const fmt = (n: number) => formatMinor(n, currency);
   return `<div class="stack">
   <div class="grid cols-top">
+    <div class="stack-col">
     <div class="hero"><div style="display:flex;justify-content:space-between;align-items:center"><span class="small">${t("Total saldo", "Total balance")}</span><span class="pill" style="background:var(--surfaceContainerLowest);color:var(--onSurface)"><i class="dot"></i>${session.online ? t("Tersinkron", "Synced") : t("Offline", "Offline")}</span></div>
       <div class="big">${total === null ? "—" : amt(fmt(total))}</div><hr>
       <div class="stats"><div><div class="small">${t("Masuk", "Income")}</div><div class="income">${amt(formatMinor(f.income, currency, "plus"))}</div></div><div><div class="small">${t("Keluar", "Expense")}</div><div class="expense">${amt(formatMinor(f.expense, currency, "minus"))}</div></div></div></div>
+    <div class="card summary-card"><div class="row-between"><span class="small muted">${t("Selisih bulan ini", "Net this month")}</span><span class="${f.income - f.expense >= 0 ? "income" : "expense"}">${amt(formatMinor(f.income - f.expense, currency, f.income - f.expense >= 0 ? "plus" : "minus"))}</span></div>
+      <div class="row-between"><span class="small muted">${t("Jumlah dompet", "Wallets")}</span><span>${wallets.length}</span></div>
+      <div class="row-between"><span class="small muted">${t("Pengeluaran terbesar", "Top spending")}</span><span>${(() => { const top = spendByCategory(l, currency, rates, ms, me)[0]; return top ? `${esc(catName(l.categories.find((x) => x.id === top.categoryId)))} · ${esc(fmt(top.minor))}` : "—"; })()}</span></div></div>
+    </div>
     ${sharedCard(c)}
   </div>
   ${chartsBlock(c)}
   <div class="section-title">${t("Dompet", "Wallets")}<span class="grow"></span><button class="link" data-act="go" data-page="wallets">${t("Lihat semua", "See all")}</button></div>
-  <div class="grid cols-3">${byBalance(wallets, l, currency, rates).slice(0, 3).map((w) => walletRow(w, l)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."), true)}</div>
+  <div class="grid cols-3">${homeWallets(wallets, 3).map((w) => walletRow(w, l)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."), true)}</div>
   <div class="section-title">${t("Transaksi terbaru", "Recent transactions")}<span class="grow"></span><button class="link" data-act="go" data-page="transactions">${t("Lihat semua", "See all")}</button></div>
   <div class="list">${live(l.txs).slice(0, 5).map((x) => txRow(x, l)).join("") || emptyState("sleepy", t("Belum ada transaksi.", "No transactions yet."), true)}</div>
   </div>`;
@@ -205,15 +229,18 @@ function wireCategoryChooser(form: HTMLFormElement) {
   drawSubs();
 }
 
+/** Every entry needs a category, transfers too; shown when there is no transfer category to pick. */
+export const NO_TRANSFER_CATEGORY = () => t("Buat kategori transfer dulu di Pengaturan → Kategori.", "Add a transfer category first in Settings → Categories.");
+
 export async function txDialog(c: Ctx, existing?: Tx) {
   const l = c.ledger; const wallets = live(l.wallets);
   if (!wallets.length) { toast(t("Tambah dompet dulu.", "Add a wallet first.")); return; }
   if (existing?.kind === "transfer") { await transferEditDialog(c, existing); return; }
-  const kind = existing?.kind === "income" ? "income" : "expense"; const w0 = existing ? l.wallets.find((w) => w.id === existing.walletId) : wallets[0]; const cur = w0?.currency ?? "IDR";
+  const kind = existing?.kind === "income" ? "income" : "expense"; const w0 = existing ? l.wallets.find((w) => w.id === existing.walletId) : firstWallet(l); const cur = w0?.currency ?? "IDR";
   const body = `${select("kind", t("Jenis", "Type"), [["expense", t("Pengeluaran", "Expense")], ["income", t("Pemasukan", "Income")]], kind)}
     ${field("amount", t("Nominal", "Amount"), existing ? amountText(existing.amountMinor, cur) : "", { placeholder: cur === "IDR" ? "25k" : "", hint: cur === "IDR" ? t("Boleh “45k”, “12rb+20rb”.", "You can type “45k”, “12k+20k”.") : "", required: true, amount: cur })}
     ${categoryChooser(l, ["expense", "income"], kind, existing?.categoryId ?? null, existing?.subCategoryId ?? null, true)}
-    ${select("wallet", t("Dompet", "Wallet"), wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]), existing?.walletId ?? wallets[0]!.id)}
+    ${walletSelect("wallet", t("Dompet", "Wallet"), l, existing?.walletId ?? w0?.id ?? "")}
     ${field("date", t("Tanggal", "Date"), new Date(existing?.occurredAt ?? Date.now()).toISOString().slice(0, 10), { type: "date" })}
     ${field("note", t("Catatan", "Note"), existing?.note ?? "")}
     ${existing ? `<label class="row" style="background:none;padding:0"><input type="checkbox" name="del" value="1"> <span class="error-text">${t("Hapus transaksi ini", "Delete this transaction")}</span></label>` : ""}`;
@@ -238,6 +265,7 @@ async function transferEditDialog(c: Ctx, existing: Tx) {
   const f = await dialog(t("Ubah transfer", "Edit transfer"), body, t("Simpan", "Save"), false, wireCategoryChooser);
   if (!f) return;
   if (f.get("del") === "1") { await deleteTx(existing); return; }
+  if (!String(f.get("category") ?? "")) { toast(rootCategories(c.ledger.categories, "transfer").length ? t("Pilih kategori dulu.", "Choose a category first.") : NO_TRANSFER_CATEGORY()); return; }
   session.put(ENTITY.tx, editTransfer(existing, {
     categoryId: String(f.get("category") ?? "") || null, subCategoryId: String(f.get("subcategory") ?? "") || null,
     note: String(f.get("note") ?? "").trim(), occurredAt: Date.parse(String(f.get("date")) + "T00:00:00Z") || existing.occurredAt,
@@ -249,11 +277,15 @@ export async function deleteTx(tx: Tx) {
   if (await confirmDialog(t("Hapus transaksi ini?", "Delete this transaction?"), t("Saldo dompet dihitung ulang.", "The wallet balance is recalculated."), t("Hapus", "Delete"))) { session.put(ENTITY.tx, { ...tx, deletedAt: Date.now() }); toast(t("Dihapus.", "Deleted.")); }
 }
 
-export async function transferDialog(c: Ctx) {
+/** `from`/`to` preselect wallets (e.g. from a sub-wallet's row); a sub-wallet can send to another sub of the same parent. */
+export async function transferDialog(c: Ctx, preset: { from?: string; to?: string } = {}) {
   const wallets = live(c.ledger.wallets);
   if (wallets.length < 2) { toast(t("Butuh minimal dua dompet.", "You need at least two wallets.")); return; }
-  const opts: [string, string][] = wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]);
-  const f = await dialog(t("Transfer antar dompet", "Transfer between wallets"), `${select("from", t("Dari", "From"), opts, wallets[0]!.id)}${select("to", t("Ke", "To"), opts, wallets[1]!.id)}${field("amount", t("Nominal dikirim", "Amount sent"), "", { required: true, amount: wallets[0]!.currency })}
+  if (!rootCategories(c.ledger.categories, "transfer").length) { toast(NO_TRANSFER_CATEGORY()); return; }
+  const ordered = topWallets(c.ledger.wallets).flatMap((w) => [w, ...(canHaveSubs(w) ? subWallets(w, c.ledger.wallets) : [])]);
+  const from0 = ordered.find((w) => w.id === preset.from) ?? ordered[0]!;
+  const to0 = ordered.find((w) => w.id === preset.to && w.id !== from0.id) ?? ordered.find((w) => w.id !== from0.id)!;
+  const f = await dialog(t("Transfer antar dompet", "Transfer between wallets"), `${walletSelect("from", t("Dari", "From"), c.ledger, from0.id)}${walletSelect("to", t("Ke", "To"), c.ledger, to0.id)}${field("amount", t("Nominal dikirim", "Amount sent"), "", { required: true, amount: from0.currency })}
     ${field("rate", t("Kurs (opsional)", "Rate (optional)"), "", { hint: t("Untuk beda mata uang. Kosong = kurs API.", "For different currencies. Empty = API rate.") })}
     ${field("received", t("Nominal diterima sebelum fee (opsional)", "Amount received before fee (optional)"), "", { hint: t("Beda mata uang: isi ini bila kamu tahu nominal sebelum dan sesudah tanpa tahu kurs; kursnya dihitung otomatis.", "Different currencies: fill this when you know both amounts but not the rate; the rate is derived.") })}
     ${field("fee", t("Fee (opsional)", "Fee (optional)"), "", { hint: t("Dalam mata uang dompet tujuan, dipotong dari yang diterima. Kosongkan bila gratis.", "In the destination wallet's currency, taken from what it receives. Leave empty if free.") })}
@@ -264,6 +296,7 @@ export async function transferDialog(c: Ctx) {
   if (!from || !to || v === null) return;
   const received = from.currency !== to.currency ? evaluateAmount(String(f.get("received") ?? ""), to.currency) : null;
   const fee = evaluateAmount(String(f.get("fee") ?? ""), to.currency);
+  if (!String(f.get("category") ?? "")) { toast(t("Pilih kategori dulu.", "Choose a category first.")); return; }
   const tx = buildTransfer(from, to, toMinor(v, from.currency), c.rates, received ? null : manual, Date.now(), {
     receivedMinor: received ? toMinor(received, to.currency) : null, feeMinor: fee ? toMinor(fee, to.currency) : 0,
     categoryId: String(f.get("category") ?? "") || null, subCategoryId: String(f.get("subcategory") ?? "") || null,
@@ -273,11 +306,79 @@ export async function transferDialog(c: Ctx) {
 }
 
 // --- Wallets ------------------------------------------------------------------------------------
+/** Wallets page "Atur urutan" mode: the order being arranged (wallet ids), null when not arranging. */
+export const walletArrange: { order: string[] | null } = { order: null };
+
+/** Wallets page: the investment wallet whose detail (sub-wallets) is open, null for the list. */
+export const walletView: { id: string | null } = { id: null };
+
 export function wallets(c: Ctx): string {
-  // Cash and investments first; credit cards (debt, not an asset) last.
-  const ws = [...live(c.ledger.wallets)].sort((a, b) => Number(a.kind === "kartu") - Number(b.kind === "kartu"));
-  return `<div style="display:flex;gap:8px;margin-bottom:20px"><button class="btn" data-act="add-wallet">${icon("add")}${t("Tambah dompet", "Add wallet")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button></div>
+  const open = walletView.id ? live(c.ledger.wallets).find((w) => w.id === walletView.id && canHaveSubs(w)) : undefined;
+  if (open) return walletDetail(c, open);
+  // The user's order (Wallet.position); "Atur urutan" switches to drag and drop. Sub-wallets live inside their parent.
+  const ws = topWallets(c.ledger.wallets);
+  if (walletArrange.order) {
+    const byId = new Map(ws.map((w) => [w.id, w]));
+    const ordered = walletArrange.order.map((id) => byId.get(id)).filter((w): w is Wallet => !!w);
+    const rows = ordered.map((w) => `<li class="arrange-item" data-id="${w.id}">${walletRow(w, c.ledger, false)}<button type="button" class="drag-handle" aria-label="${esc(t(`Geser ${w.name}`, `Drag ${w.name}`))}" title="${t("Geser, atau pakai panah atas/bawah", "Drag, or use the up/down arrow keys")}">${icon("drag")}</button></li>`).join("");
+    return `<div class="toolbar"><p class="muted small" style="flex:1;margin:0">${t("Seret dompet untuk mengubah urutan. Tiga dompet teratas (selain kartu kredit) tampil di dashboard.", "Drag wallets to change the order. The top three (other than credit cards) show on the dashboard.")}</p><button class="btn text" data-act="arrange-cancel">${t("Batal", "Cancel")}</button><button class="btn" data-act="arrange-done">${t("Selesai", "Done")}</button></div>
+  <ul class="arrange" id="wallet-arrange">${rows}</ul>`;
+  }
+  return `<div class="toolbar"><button class="btn" data-act="add-wallet">${icon("add")}${t("Tambah dompet", "Add wallet")}</button><button class="btn tonal" data-act="transfer">${icon("swap")}${t("Transfer", "Transfer")}</button>${ws.length > 1 ? `<span style="flex:1"></span><button class="btn text" data-act="arrange">${icon("reorder")}${t("Atur urutan", "Arrange")}</button>` : ""}</div>
   <div class="grid cols-2">${ws.map((w) => walletRow(w, c.ledger)).join("") || emptyState("wave", t("Belum ada dompet.", "No wallets yet."))}</div>`;
+}
+
+/** Saves the arranged order (only wallets whose position changed). */
+export function saveWalletOrder(c: Ctx) {
+  const order = walletArrange.order; walletArrange.order = null;
+  if (!order) return;
+  const byId = new Map(topWallets(c.ledger.wallets).map((w) => [w.id, w]));
+  const writes = walletPositionWrites(order.map((id) => byId.get(id)).filter((w): w is Wallet => !!w));
+  if (writes.length) { session.putMany(ENTITY.wallet, writes); toast(t("Urutan dompet disimpan.", "Wallet order saved.")); }
+}
+
+/**
+ * Drag and drop for the arrange list, with Pointer Events so it works with a mouse and on touch screens. The dragged
+ * row follows the pointer and the others make room; arrow keys on a handle move it one step. `onChange` gets the new order.
+ */
+export function wireWalletArrange(list: HTMLElement, onChange: (order: string[]) => void) {
+  const items = () => [...list.querySelectorAll<HTMLElement>(".arrange-item")];
+  const commit = () => onChange(items().map((el) => el.dataset.id!));
+  list.querySelectorAll<HTMLButtonElement>(".drag-handle").forEach((handle) => {
+    const item = handle.closest<HTMLElement>(".arrange-item")!;
+    handle.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const sib = e.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling?.nextElementSibling ?? null;
+      if (e.key === "ArrowUp" && !sib) return;
+      if (e.key === "ArrowDown" && !item.nextElementSibling) return;
+      list.insertBefore(item, sib); handle.focus(); commit();
+    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startY = e.clientY; let lastY = e.clientY;
+      item.classList.add("dragging");
+      // Neighbours move around the dragged row; the row itself never leaves the DOM, so the gesture is not lost.
+      const move = (ev: PointerEvent) => {
+        if (ev.pointerId !== e.pointerId) return;
+        lastY = ev.clientY;
+        item.style.transform = "";
+        for (let next = item.nextElementSibling as HTMLElement | null; next && ev.clientY > next.getBoundingClientRect().top + next.offsetHeight / 2; next = item.nextElementSibling as HTMLElement | null) item.before(next);
+        for (let prev = item.previousElementSibling as HTMLElement | null; prev && ev.clientY < prev.getBoundingClientRect().top + prev.offsetHeight / 2; prev = item.previousElementSibling as HTMLElement | null) item.after(prev);
+        // Keep the row under the pointer.
+        const rect = item.getBoundingClientRect();
+        item.style.transform = `translateY(${ev.clientY - (rect.top + rect.height / 2)}px)`;
+      };
+      const up = (ev: PointerEvent) => {
+        if (ev.pointerId !== e.pointerId) return;
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+        item.classList.remove("dragging"); item.style.transform = "";
+        if (lastY !== startY) commit();
+      };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+    });
+  });
 }
 
 export function pickers(icon0: string, color0: string): string {
@@ -311,8 +412,127 @@ export async function walletDialog(c: Ctx, existing?: Wallet) {
   const entered = Math.abs(toMinor(evaluateAmount(String(f.get("opening") ?? ""), currency) ?? 0, currency));
   const limit = card ? toMinor(evaluateAmount(String(f.get("limit") ?? ""), currency) ?? 0, currency) || null : null;
   const dueRaw = parseInt(String(f.get("due") ?? ""), 10); const dueDay = card && dueRaw >= 1 && dueRaw <= 31 ? dueRaw : null;
-  session.put(ENTITY.wallet, { ...(existing ?? { id: newId(), position: live(c.ledger.wallets).length, deletedAt: null, updatedAt: 0 }), name: String(f.get("name")).trim(), kind, icon: String(f.get("icon") ?? "wallet"), color: String(f.get("color") ?? "") || null, currency, openingMinor: card ? -entered : entered, creditLimitMinor: limit, dueDay });
+  // A new wallet goes just above the first credit card (cards start at the bottom); a new card goes last.
+  const place = existing ? null : walletInsertion(topWallets(c.ledger.wallets), kind === "kartu");
+  if (place?.shifted.length) session.putMany(ENTITY.wallet, place.shifted);
+  session.put(ENTITY.wallet, { ...(existing ?? { id: newId(), position: place!.at, deletedAt: null, updatedAt: 0 }), name: String(f.get("name")).trim(), kind, icon: String(f.get("icon") ?? "wallet"), color: String(f.get("color") ?? "") || null, currency, openingMinor: card ? -entered : entered, creditLimitMinor: limit, dueDay });
   toast(t("Dompet disimpan.", "Wallet saved."));
+}
+
+// --- Investment wallet detail and sub-wallets ---------------------------------------------------
+/** Detail of an investment wallet: its total, the sub-wallets with their share, "not allocated" (its own balance) and its transactions. */
+function walletDetail(c: Ctx, w: Wallet): string {
+  const l = c.ledger; const subs = subWallets(w, l.wallets);
+  const total = walletTotal(w, l.wallets, l.txs); const own = balance(w, l.txs);
+  const share = (v: number) => (total > 0 && v >= 0 ? ` · ${Math.round((v * 100) / total)}% ${t("dari total", "of total")}` : "");
+  const money = (v: number) => amt(formatMinor(v, w.currency));
+  const value = (id: string) => `<button class="btn tonal sm" data-act="revalue" data-id="${id}">${icon("edit")}${t("Perbarui nilai", "Update value")}</button>`;
+  const rows = subs.map((s, i) => {
+    const v = balance(s, l.txs);
+    return `<div class="row sub-row">${walletTile(s)}<span class="texts"><b>${esc(s.name)}</b><span class="muted small">${esc(t("Sub-dompet", "Sub-wallet") + share(v))}</span></span><span class="amount">${money(v)}</span>
+      <span class="sub-actions"><button class="btn text sm move up" data-act="sub-up" data-id="${s.id}" ${i === 0 ? "disabled" : ""} aria-label="${esc(t(`Naikkan ${s.name}`, `Move ${s.name} up`))}">${icon("chev")}</button><button class="btn text sm move" data-act="sub-down" data-id="${s.id}" ${i === subs.length - 1 ? "disabled" : ""} aria-label="${esc(t(`Turunkan ${s.name}`, `Move ${s.name} down`))}">${icon("chev")}</button>${value(s.id)}<button class="btn text sm" data-act="sub-edit" data-id="${s.id}" aria-label="${esc(t(`Ubah ${s.name}`, `Edit ${s.name}`))}">${icon("edit")}</button><button class="btn text sm danger" data-act="sub-del" data-id="${s.id}" aria-label="${esc(t(`Hapus ${s.name}`, `Delete ${s.name}`))}">${icon("del")}</button></span></div>`;
+  }).join("");
+  const unallocated = `<div class="row sub-row unallocated"><span class="icon">${icon("wi_coin")}</span><span class="texts"><b>${t("Belum dialokasikan", "Not allocated")}</b><span class="muted small">${esc(t("Saldo milik dompet ini sendiri", "This wallet's own balance") + share(own))}</span></span><span class="amount">${money(own)}</span><span class="sub-actions">${value(w.id)}</span></div>`;
+  const ids = new Set([w.id, ...subs.map((s) => s.id)]);
+  const txs = live(l.txs).filter((x) => ids.has(x.walletId) || (x.toWalletId !== null && ids.has(x.toWalletId))).sort((a, b) => b.occurredAt - a.occurredAt);
+  return `<div class="toolbar"><button class="link" data-act="back-wallets">← ${t("Semua dompet", "All wallets")}</button><span style="flex:1"></span><button class="btn text" data-act="edit-wallet-form" data-id="${w.id}">${icon("edit")}${t("Ubah dompet", "Edit wallet")}</button><button class="btn tonal" data-act="transfer" data-from="${w.id}">${icon("swap")}${t("Transfer", "Transfer")}</button><button class="btn" data-act="sub-add" data-id="${w.id}">${icon("add")}${t("Tambah sub-dompet", "Add sub-wallet")}</button></div>
+  <div class="stack wallet-detail">
+  <div class="card"><div class="row wallet" style="background:none;padding:0">${walletTile(w)}<span class="texts"><b>${esc(w.name)}</b><span class="muted small">${esc(`${kindLabel(w.kind)} · ${w.currency}${subs.length ? ` · ${subCount(subs.length)}` : ""}`)}</span></span></div>
+    <span class="muted small">${t("Total (sub-dompet + belum dialokasikan)", "Total (sub-wallets + not allocated)")}</span><div class="detail-total">${money(total)}</div></div>
+  <div class="section-title">${t("Sub-dompet", "Sub-wallets")}</div>
+  <div class="list">${rows || `<p class="muted small">${t("Belum ada sub-dompet. Pisahkan isi dompet ini per aset, misalnya BTC, ETH, atau Saham.", "No sub-wallets yet. Split this wallet by asset, for example BTC, ETH or Stocks.")}</p>`}${unallocated}</div>
+  <p class="muted small">${t("Perbarui nilai mencatat selisihnya sebagai pemasukan (Kenaikan Nilai) atau pengeluaran (Penurunan Nilai).", "Update value records the difference as income (Value increase) or an expense (Value decrease).")}</p>
+  <div class="section-title">${t("Transaksi", "Transactions")}</div>
+  <div class="list">${txs.slice(0, 30).map((x) => txRow(x, l)).join("") || emptyState("sleepy", t("Belum ada transaksi.", "No transactions yet."), true)}</div>
+  </div>`;
+}
+
+/** Add or edit a sub-wallet: name, icon, colour and opening balance. Type and currency follow the parent. */
+export async function subWalletDialog(c: Ctx, parent: Wallet, existing?: Wallet) {
+  if (!canHaveSubs(parent)) return;
+  const body = `${field("name", t("Nama sub-dompet", "Sub-wallet name"), existing?.name ?? "", { required: true, placeholder: t("BTC, Saham, Obligasi", "BTC, Stocks, Bonds") })}
+    <div class="field"><label>${t("Dompet induk", "Parent wallet")}</label><input value="${esc(parent.name)}" disabled></div>
+    <div class="grid cols-2"><div class="field"><label>${t("Tipe", "Type")}</label><input value="${esc(kindLabel(parent.kind))}" disabled></div><div class="field"><label>${t("Mata uang", "Currency")}</label><input value="${esc(parent.currency)}" disabled></div></div>
+    ${pickers(existing ? walletIconKey(existing) : "coin", existing?.color ?? parent.color ?? "")}
+    ${field("opening", t("Saldo awal (opsional)", "Opening balance (optional)"), existing ? amountText(existing.openingMinor, parent.currency) : "", { amount: parent.currency, hint: t("Nilai yang sudah ada sebelum mulai mencatat; bukan pemasukan. Untuk memindahkan dana dari Belum dialokasikan, pakai Transfer.", "Value already there before tracking; not income. To move money from Not allocated, use Transfer.") })}`;
+  const f = await dialog(existing ? t("Ubah sub-dompet", "Edit sub-wallet") : t(`Tambah sub-dompet ${parent.name}`, `Add a sub-wallet to ${parent.name}`), body);
+  if (!f) return;
+  const name = String(f.get("name") ?? "").trim(); if (!name) return;
+  const opening = toMinor(evaluateAmount(String(f.get("opening") ?? ""), parent.currency) ?? 0, parent.currency);
+  session.put(ENTITY.wallet, {
+    ...(existing ?? { id: newId(), position: nextSubPosition(parent, c.ledger.wallets), deletedAt: null, updatedAt: 0 }),
+    name, kind: "investasi", currency: parent.currency, parentId: parent.id, icon: String(f.get("icon") ?? "coin"), color: String(f.get("color") ?? "") || null,
+    openingMinor: opening, creditLimitMinor: null, dueDay: null,
+  });
+  toast(t("Sub-dompet disimpan.", "Sub-wallet saved."));
+}
+
+/** Deleting a sub-wallet moves its transactions and opening balance to the parent, so the parent's total stays. */
+export async function deleteSubWallet(c: Ctx, sub: Wallet) {
+  const parent = c.ledger.wallets.find((w) => w.id === sub.parentId); if (!parent) return;
+  const n = live(c.ledger.txs).filter((x) => x.walletId === sub.id || x.toWalletId === sub.id).length;
+  if (!(await confirmDialog(t(`Hapus sub-dompet ${sub.name}?`, `Delete the sub-wallet ${sub.name}?`),
+    t(`${n} transaksi dan saldo awalnya pindah ke ${parent.name} (Belum dialokasikan). Total ${parent.name} tidak berubah.`, `Its ${n} transactions and opening balance move to ${parent.name} (Not allocated). The total of ${parent.name} stays the same.`),
+    t("Hapus", "Delete")))) return;
+  const d = subWalletDeletion(sub, c.ledger.wallets, c.ledger.txs, c.ledger.recurring, Date.now());
+  if (d.txs.length) session.putMany(ENTITY.tx, d.txs);
+  if (d.recurring.length) session.putMany(ENTITY.recurring, d.recurring);
+  session.putMany(ENTITY.wallet, d.wallets);
+  toast(t("Sub-dompet dihapus.", "Sub-wallet deleted."));
+}
+
+/** Moves a sub-wallet one step up (-1) or down (+1) within its parent. */
+export function moveSubWallet(c: Ctx, sub: Wallet, step: -1 | 1) {
+  const parent = c.ledger.wallets.find((w) => w.id === sub.parentId); if (!parent) return;
+  const subs = subWallets(parent, c.ledger.wallets); const i = subs.findIndex((s) => s.id === sub.id);
+  const writes = walletPositionWrites(moveItem(subs, i, i + step));
+  if (writes.length) session.putMany(ENTITY.wallet, writes);
+}
+
+/**
+ * "Perbarui nilai" for a sub-wallet or for a parent's own balance ("not allocated"). The new value minus the current
+ * one is saved as income (gain) or an expense (loss) with the value adjustment categories, which the user may change.
+ */
+export async function revalueDialog(c: Ctx, w: Wallet) {
+  const l = c.ledger; const current = balance(w, l.txs);
+  const label = w.parentId ? walletPath(w, l.wallets) : `${w.name} · ${t("Belum dialokasikan", "Not allocated")}`;
+  const gain = REVALUATION_CATEGORIES.gain; const loss = REVALUATION_CATEGORIES.loss;
+  const body = `<p class="muted small">${esc(label)} · ${t("nilai tercatat", "recorded value")} ${esc(formatMinor(current, w.currency))}</p>
+    ${field("value", t("Nilai sekarang", "Current value"), amountText(current, w.currency), { required: true, amount: w.currency, hint: t("Isi nilai terbaru. Selisihnya dicatat sebagai transaksi “Penyesuaian nilai”.", "Enter the latest value. The difference is recorded as a “value adjustment” transaction.") })}
+    <p class="reval-preview" aria-live="polite"></p>
+    <div hidden>${select("kind", t("Jenis", "Type"), [["income", t("Pemasukan", "Income")], ["expense", t("Pengeluaran", "Expense")]], "income")}</div>
+    ${categoryChooser(l, ["income", "expense"], "income", gain.categoryId, gain.subCategoryId, true)}
+    ${field("date", t("Tanggal", "Date"), new Date().toISOString().slice(0, 10), { type: "date" })}`;
+  const mount = (form: HTMLFormElement) => {
+    wireCategoryChooser(form);
+    const input = form.querySelector<HTMLInputElement>('input[name="value"]')!; const preview = form.querySelector<HTMLElement>(".reval-preview")!;
+    const kindSel = form.querySelector<HTMLSelectElement>('select[name="kind"]')!; const catSel = form.querySelector<HTMLSelectElement>('select[name="category"]');
+    const update = () => {
+      const v = evaluateAmount(input.value, w.currency); const diff = v === null ? 0 : toMinor(v, w.currency) - current;
+      preview.className = `reval-preview ${diff > 0 ? "in" : diff < 0 ? "out" : "muted"}`;
+      preview.textContent = v === null ? "" : diff > 0 ? `${t("Untung", "Gain")} ${formatMinor(diff, w.currency, "plus")}` : diff < 0 ? `${t("Rugi", "Loss")} ${formatMinor(-diff, w.currency, "minus")}` : t("Nilai tidak berubah.", "The value is unchanged.");
+      const kind = diff < 0 ? "expense" : "income";
+      if (kind === kindSel.value || !catSel) return;
+      // The sign flipped: switch to the other kind's categories and preselect its value adjustment default.
+      const def = kind === "income" ? gain : loss;
+      kindSel.value = kind; kindSel.dispatchEvent(new Event("change"));
+      if ([...catSel.options].some((o) => o.value === def.categoryId)) { catSel.value = def.categoryId; catSel.dispatchEvent(new Event("change")); }
+      form.querySelector<HTMLElement>(`[data-sub="${CSS.escape(def.subCategoryId)}"]`)?.click();
+    };
+    input.addEventListener("input", update); update();
+  };
+  const f = await dialog(t("Perbarui nilai", "Update value"), body, t("Simpan", "Save"), false, mount);
+  if (!f) return;
+  const v = evaluateAmount(String(f.get("value") ?? ""), w.currency);
+  if (v === null || v < 0) { toast(t("Nominal tidak valid.", "Invalid amount.")); return; }
+  const categoryId = String(f.get("category") ?? "") || null; const subCategoryId = String(f.get("subcategory") ?? "") || null;
+  const at = Date.parse(String(f.get("date")) + "T00:00:00Z") || Date.now();
+  const tx = revaluation(w, l.txs, toMinor(v, w.currency), at, { categoryId, subCategoryId });
+  if (!tx) { toast(t("Nilai tidak berubah.", "The value is unchanged.")); return; }
+  const cat = categoryId ? l.categories.find((x) => x.id === categoryId && x.deletedAt === null) : undefined;
+  if (!cat || cat.kind !== tx.kind) { toast(t("Pilih kategori yang sesuai dulu.", "Choose a matching category first.")); return; }
+  session.put(ENTITY.tx, tx);
+  toast(t("Nilai diperbarui.", "Value updated."));
 }
 
 // --- Recurring ----------------------------------------------------------------------------------
@@ -334,11 +554,11 @@ const tt = (pair: string) => { const [a, b] = pair.split("|"); return t(a!, b ??
 export async function recurringDialog(c: Ctx, existing?: Recurring) {
   const wallets = live(c.ledger.wallets);
   if (!wallets.length) { toast(t("Tambah dompet dulu.", "Add a wallet first.")); return; }
-  const w0 = wallets.find((w) => w.id === existing?.walletId) ?? wallets[0]!;
+  const w0 = wallets.find((w) => w.id === existing?.walletId) ?? firstWallet(c.ledger) ?? wallets[0]!;
   const today = new Date();
   const body = `${field("name", t("Nama", "Name"), existing?.name ?? "", { required: true, placeholder: t("Gaji, Listrik, Netflix", "Salary, Electricity, Netflix") })}
     ${select("kind", t("Jenis", "Type"), [["expense", t("Pengeluaran", "Expense")], ["income", t("Pemasukan", "Income")]], existing?.kind ?? "expense")}
-    ${select("wallet", t("Dompet", "Wallet"), wallets.map((w) => [w.id, `${w.name} · ${w.currency}`]), w0.id)}
+    ${walletSelect("wallet", t("Dompet", "Wallet"), c.ledger, w0.id)}
     ${field("amount", t("Nominal (dalam mata uang dompet)", "Amount (in the wallet's currency)"), existing ? amountText(existing.amountMinor, w0.currency) : "", { required: true, amount: w0.currency })}
     ${categoryChooser(c.ledger, ["expense", "income"], existing?.kind === "income" ? "income" : "expense", existing?.categoryId ?? null, null, false)}
     ${select("frequency", t("Diulang", "Repeats"), Object.keys(FREQ).map((k) => [k, t(...FREQ[k]!)]), existing?.frequency ?? "monthly")}
@@ -368,11 +588,21 @@ export async function deleteRecurring(r: Recurring) {
   session.put(ENTITY.recurring, { ...r, deletedAt: Date.now() });
 }
 
+/** Deletes a wallet with its transactions. A parent takes its sub-wallets (and their transactions) with it, like the phone's Repository.deleteWallet. */
 export async function deleteWallet(c: Ctx, w: Wallet) {
-  const n = live(c.ledger.txs).filter((x) => x.walletId === w.id || x.toWalletId === w.id).length;
-  if (!(await confirmDialog(t(`Hapus ${w.name}?`, `Delete ${w.name}?`), t(`Dompet dan ${n} transaksinya dihapus.`, `The wallet and its ${n} transactions are deleted.`), t("Hapus", "Delete")))) return;
-  for (const x of live(c.ledger.txs)) if (x.walletId === w.id || x.toWalletId === w.id) session.put(ENTITY.tx, { ...x, deletedAt: Date.now() });
-  session.put(ENTITY.wallet, { ...w, deletedAt: Date.now() });
+  if (w.parentId) { await deleteSubWallet(c, w); return; }
+  const subs = canHaveSubs(w) ? subWallets(w, c.ledger.wallets) : [];
+  const ids = new Set([w.id, ...subs.map((s) => s.id)]);
+  const txs = live(c.ledger.txs).filter((x) => ids.has(x.walletId) || (x.toWalletId !== null && ids.has(x.toWalletId)));
+  const n = txs.length;
+  const msg = subs.length
+    ? t(`Dompet, ${subs.length} sub-dompetnya, dan ${n} transaksi dihapus.`, `The wallet, its ${subs.length} sub-wallets and ${n} transactions are deleted.`)
+    : t(`Dompet dan ${n} transaksinya dihapus.`, `The wallet and its ${n} transactions are deleted.`);
+  if (!(await confirmDialog(t(`Hapus ${w.name}?`, `Delete ${w.name}?`), msg, t("Hapus", "Delete")))) return;
+  const now = Date.now();
+  if (txs.length) session.putMany(ENTITY.tx, txs.map((x) => ({ ...x, deletedAt: now })));
+  session.putMany(ENTITY.wallet, [w, ...subs].map((x) => ({ ...x, deletedAt: now })));
+  if (walletView.id === w.id) walletView.id = null;
 }
 
 // --- Reports ------------------------------------------------------------------------------------
@@ -442,46 +672,40 @@ export async function importFile(c: Ctx, file: File) {
 }
 
 // --- Categories (settings) and default categories ---------------------------------------------
-/** Saves the missing default categories and hides the 0.0.5 legacy ones (same as the phone's ensureDefaults). */
+/** Adds missing defaults, drops unused retired ones and unhides the rest (same as the phone's ensureDefaults). */
 export function ensureDefaultCategories() {
-  session.putMany(ENTITY.category, categoryWrites(session.ledger().categories, Date.now()));
+  const l = session.ledger();
+  session.putMany(ENTITY.category, categoryWrites(l.categories, usedCategoryIds(l.txs, l.recurring, l.budgets), Date.now()));
 }
 
 const CAT_KIND: Record<EntryKind, [string, string]> = { expense: ["Pengeluaran", "Expense"], income: ["Pemasukan", "Income"], transfer: ["Transfer", "Transfer"] };
+/** Tab order asked by the user: income, expense, transfer. */
+const CAT_TABS: EntryKind[] = ["income", "expense", "transfer"];
 
-/** Roots whose sub-categories are open in Settings. Empty = all closed (the default). */
+/** Roots whose sub-categories are open in Settings (empty = all closed, the default) and the selected tab. */
 export const openCats = new Set<string>();
+export const catTab: { kind: EntryKind } = { kind: "expense" };
 
-/** Settings: root categories per kind with their sub-categories; hide/show any of them; add a sub-category under a root. */
+/**
+ * Settings: one tab per kind (the same name can exist in two kinds). Defaults and the user's own categories look and
+ * behave the same: edit (name, icon, colour) and delete for good. Sub-categories sit inside their root's card.
+ */
 export function categoriesSection(c: Ctx): string {
-  const all = live(c.ledger.categories);
-  const hideBtn = (k: Category) => `<button class="btn text sm" data-act="cat-hide" data-id="${k.id}">${k.hidden ? t("Tampilkan", "Show") : t("Sembunyikan", "Hide")}</button>`;
-  const block = (kind: EntryKind) => {
-    const roots = all.filter((k) => !k.parentId && k.kind === kind).sort((a, b) => a.position - b.position);
-    const rows = roots.map((r) => {
-      const subs = all.filter((k) => k.parentId === r.id).sort((a, b) => a.position - b.position);
-      const open = openCats.has(r.id);
-      // One card per root. Closed by default; the header toggles the sub-categories, which sit inside the card.
-      const head = `<div class="cat-head"><button class="cat-toggle" data-act="cat-toggle" data-id="${r.id}" aria-expanded="${open}" style="--wc:${esc(r.color)}"><i class="cat-dot"></i><span class="texts"><b>${esc(catName(r))}</b>${r.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}</span><span class="chev${open ? " open" : ""}">${icon("chev")}</span></button><button class="btn text sm" data-act="cat-edit" data-id="${r.id}">${t("Ubah", "Edit")}</button>${hideBtn(r)}</div>`;
-      const body = open ? `<div class="cat-body">${subs.map((s) => `<div class="cat-sub" style="--wc:${esc(r.color)}"><span class="texts">${esc(catName(s))}</span>${s.hidden ? `<span class="muted small">${t("disembunyikan", "hidden")}</span>` : ""}${hideBtn(s)}</div>`).join("")}<button class="btn text sm cat-add" data-act="cat-add-sub" data-id="${r.id}" aria-label="${t("Tambah sub-kategori", "Add sub-category")}" title="${t("Tambah sub-kategori", "Add sub-category")}">${icon("add")}</button></div>` : "";
-      return `<div class="cat-group">${head}${body}</div>`;
-    }).join("");
-    return `<div class="section-title" style="font-size:14px">${t(...CAT_KIND[kind])}</div><div class="list">${rows || `<p class="muted small">${t("Belum ada.", "None yet.")}</p>`}</div>`;
-  };
-  return `<div class="card"><div class="section-title">${t("Kategori", "Categories")}</div><p class="muted small">${t("Sub-kategori mewarisi warna dan ikon kategori induk. Kategori bawaan yang lama disembunyikan, tidak dihapus.", "Sub-categories inherit the parent's colour and icon. Older default categories are hidden, not deleted.")}</p>${(["expense", "income", "transfer"] as EntryKind[]).map(block).join("")}</div>`;
-}
-
-/** Colour and icon of a root category (sub-categories have neither: they take the root's colour). */
-export async function categoryDialog(c: Ctx, root: Category) {
-  const body = `<p class="muted small">${esc(catName(root))}</p>${categoryPickers(categoryIconName(root), root.color)}
-    <p class="muted small">${t("Sub-kategori di bawah kategori ini ikut warnanya.", "Sub-categories under it take this colour.")}</p>`;
-  const f = await dialog(t("Ubah kategori", "Edit category"), body);
-  if (!f) return;
-  const color = String(f.get("color") ?? "") || root.color;
-  const picked = String(f.get("icon") ?? "");
-  const iconName = (CATEGORY_ICONS as readonly string[]).includes(picked) ? picked as CategoryIcon : null;
-  session.putMany(ENTITY.category, rootEdit(root, c.ledger.categories, color, iconName, Date.now()));
-  toast(t("Kategori disimpan.", "Category saved."));
+  const kind = catTab.kind;
+  const tabs = CAT_TABS.map((k) => `<button type="button" role="tab" class="tab" data-act="cat-tab" data-k="${k}" aria-selected="${k === kind}">${t(...CAT_KIND[k])}</button>`).join("");
+  const rows = rootCategories(c.ledger.categories, kind).map((r) => {
+    const subs = subCategories(c.ledger.categories, r.id);
+    const open = openCats.has(r.id);
+    const count = subs.length ? `<span class="muted small">${t(`${subs.length} sub-kategori`, subs.length === 1 ? "1 sub-category" : `${subs.length} sub-categories`)}</span>` : "";
+    // One card per root. Closed by default; the header toggles the sub-categories, which sit inside the card.
+    const head = `<div class="cat-head"><button class="cat-toggle" data-act="cat-toggle" data-id="${r.id}" aria-expanded="${open}"><span class="icon tinted" style="--wc:${esc(r.color)}">${categoryIcon(categoryIconName(r))}</span><span class="texts"><b>${esc(catName(r))}</b>${count}</span><span class="chev${open ? " open" : ""}">${icon("chev")}</span></button><button class="btn text sm" data-act="cat-edit" data-id="${r.id}">${t("Ubah", "Edit")}</button></div>`;
+    const body = open ? `<div class="cat-body">${subs.map((s) => `<button type="button" class="cat-sub" data-act="cat-edit" data-id="${s.id}" style="--wc:${esc(r.color)}"><span class="texts">${esc(catName(s))}</span>${icon("edit")}</button>`).join("")}<button class="btn text sm cat-add" data-act="cat-add-sub" data-id="${r.id}">${icon("add")}${t("Tambah sub-kategori", "Add sub-category")}</button></div>` : "";
+    return `<div class="cat-group">${head}${body}</div>`;
+  }).join("");
+  return `<div class="card"><div class="section-title">${t("Kategori", "Categories")}</div>
+    <div class="tabs" role="tablist">${tabs}</div>
+    <div class="list">${rows || emptyState("thinking", t("Belum ada kategori di sini.", "No categories here yet."), true)}</div>
+    <button class="btn tonal" data-act="cat-add" style="margin-top:12px">${icon("add")}${t("Tambah kategori", "Add category")}</button></div>`;
 }
 
 function categoryPickers(icon0: CategoryIcon, color0: string): string {
@@ -490,14 +714,91 @@ function categoryPickers(icon0: CategoryIcon, color0: string): string {
   return `<div class="field"><label>${t("Ikon", "Icon")}</label><div class="picks">${icons}</div></div><div class="field"><label>${t("Warna", "Colour")}</label><div class="picks">${colors}</div></div>`;
 }
 
-export async function subCategoryDialog(c: Ctx, parent: Category) {
-  const f = await dialog(t("Tambah sub-kategori", "Add sub-category"), `<p class="muted small">${esc(t(`Di bawah ${catName(parent)}. Nama saja; warna dan ikon mengikuti kategori induk.`, `Under ${catName(parent)}. Name only; colour and icon follow the parent.`))}</p>${field("name", t("Nama", "Name"), "", { required: true })}`);
+/** Adds a delete button at the bottom of an edit form (like Ubah dompet). */
+const mountDeleteButton = (label: string, onDelete: () => void) => (form: HTMLFormElement) => {
+  const del = document.createElement("button");
+  del.type = "button"; del.className = "btn text danger";
+  del.innerHTML = `${icon("del")}${esc(label)}`;
+  del.addEventListener("click", () => { (form.closest("dialog") as HTMLDialogElement | null)?.close(); onDelete(); });
+  const wrap = document.createElement("div"); wrap.style.marginTop = "8px"; wrap.append(del);
+  form.querySelector(".actions")?.before(wrap);
+};
+
+/**
+ * Add (no `existing`) or edit a root category: name, icon and colour. The kind is the tab it was added from and does
+ * not change. Saving recolours its sub-categories.
+ */
+export async function categoryDialog(c: Ctx, existing?: Category, kind: EntryKind = catTab.kind) {
+  const k = existing?.kind ?? kind;
+  const shown = existing ? catName(existing) : "";
+  const color0 = existing?.color ?? CATEGORY_COLORS[rootCategories(c.ledger.categories, k).length % CATEGORY_COLORS.length]!;
+  const body = `<p class="muted small">${t(...CAT_KIND[k])}</p>${field("name", t("Nama kategori", "Category name"), shown, { required: true })}${categoryPickers(existing ? categoryIconName(existing) : "cash", color0)}`;
+  const title = existing ? t("Ubah kategori", "Edit category") : t(`Kategori ${CAT_KIND[k][0].toLowerCase()} baru`, `New ${CAT_KIND[k][1].toLowerCase()} category`);
+  const f = await dialog(title, body, undefined, false, existing ? mountDeleteButton(t("Hapus kategori", "Delete category"), () => void deleteCategory(c, existing)) : undefined);
+  if (!f) return;
+  const name = String(f.get("name") ?? "").trim();
+  if (!name) { toast(t("Isi nama kategori.", "Enter a category name.")); return; }
+  const color = String(f.get("color") ?? "") || color0;
+  const picked = String(f.get("icon") ?? "");
+  const iconName = (CATEGORY_ICONS as readonly string[]).includes(picked) ? picked as CategoryIcon : "cash";
+  // Saving an English label unchanged keeps the stored (Indonesian) name.
+  const root: Category = existing
+    ? { ...existing, name: name === shown ? existing.name : name, color, icon: iconName }
+    : { id: newId(), key: null, name, kind: k, color, icon: iconName, hidden: false, position: nextCategoryPosition(c.ledger.categories), parentId: null, deletedAt: null, updatedAt: 0 };
+  session.putMany(ENTITY.category, rootEdit(root, c.ledger.categories, Date.now()));
+  toast(t("Kategori disimpan.", "Category saved."));
+}
+
+/** Add a sub-category under `parent`, or edit/delete `existing`. Name only; colour and icon follow the root. */
+export async function subCategoryDialog(c: Ctx, parent: Category, existing?: Category) {
+  const shown = existing ? catName(existing) : "";
+  const body = `<p class="muted small">${esc(t(`Di dalam ${catName(parent)}. Warna dan ikon mengikuti kategori induk.`, `Inside ${catName(parent)}. Colour and icon follow the parent.`))}</p>${field("name", t("Nama sub-kategori", "Sub-category name"), shown, { required: true })}`;
+  const f = await dialog(existing ? t("Ubah sub-kategori", "Edit sub-category") : t("Tambah sub-kategori", "Add sub-category"), body, undefined, false,
+    existing ? mountDeleteButton(t("Hapus sub-kategori", "Delete sub-category"), () => void deleteCategory(c, existing)) : undefined);
   if (!f) return;
   const name = String(f.get("name") ?? "").trim();
   if (!name) { toast(t("Isi nama sub-kategori.", "Enter a sub-category name.")); return; }
-  const position = Math.max(-1, ...c.ledger.categories.map((x) => x.position)) + 1;
-  session.put(ENTITY.category, { id: newId(), key: null, name, kind: parent.kind, color: parent.color, hidden: false, position, parentId: parent.id, deletedAt: null, updatedAt: 0 });
+  if (existing) session.put(ENTITY.category, { ...existing, name: name === shown ? existing.name : name });
+  else session.put(ENTITY.category, { id: newId(), key: null, name, kind: parent.kind, color: parent.color, hidden: false, position: nextCategoryPosition(c.ledger.categories), parentId: parent.id, deletedAt: null, updatedAt: 0 });
   toast(t("Sub-kategori disimpan.", "Sub-category saved."));
+}
+
+/**
+ * Delete for good. Unused: a plain confirmation. A used root asks for a replacement of the same kind and everything
+ * that used it (transactions, recurring entries, budget) moves there. A sub-category's transactions stay in the root.
+ */
+export async function deleteCategory(c: Ctx, cat: Category) {
+  const l = c.ledger; const label = catName(cat);
+  const usage = categoryUsage(cat.id, l.categories, l.txs, l.recurring, l.budgets);
+  const write = (replacement: string | null) => {
+    const d = categoryDeletion(cat.id, replacement, l.categories, l.txs, l.recurring, l.budgets, Date.now());
+    session.putMany(ENTITY.tx, d.txs); session.putMany(ENTITY.recurring, d.recurring); session.putMany(ENTITY.budget, d.budgets); session.putMany(ENTITY.category, d.categories);
+    toast(t(`${label} dihapus.`, `${label} deleted.`));
+  };
+  if (cat.parentId || usage.total === 0) {
+    const parent = cat.parentId ? l.categories.find((x) => x.id === cat.parentId) : undefined;
+    const body = cat.parentId && usage.txs > 0 ? t(`${usage.txs} transaksinya tetap di ${catName(parent)}, tanpa sub-kategori. Tidak bisa dibatalkan.`, `Its ${usage.txs} transactions stay in ${catName(parent)}, without a sub-category. This can't be undone.`)
+      : !cat.parentId && subCategories(l.categories, cat.id).length ? t("Sub-kategorinya ikut terhapus. Tidak bisa dibatalkan.", "Its sub-categories are deleted too. This can't be undone.")
+      : t("Tidak bisa dibatalkan.", "This can't be undone.");
+    if (await confirmDialog(t(`Hapus ${label}?`, `Delete ${label}?`), body, t("Hapus", "Delete"))) write(null);
+    return;
+  }
+  const parts = [
+    usage.txs ? t(`${usage.txs} transaksi`, usage.txs === 1 ? "1 transaction" : `${usage.txs} transactions`) : "",
+    usage.recurring ? t(`${usage.recurring} transaksi berulang`, usage.recurring === 1 ? "1 recurring entry" : `${usage.recurring} recurring entries`) : "",
+    usage.budgets ? t("anggaran", "a budget") : "",
+  ].filter(Boolean).join(", ");
+  const options = replacementCategories(cat.id, cat.kind, l.categories);
+  if (!options.length) {
+    await dialog(t(`Hapus ${label}?`, `Delete ${label}?`), `<p class="muted">${esc(t(`${label} dipakai ${parts}. Buat kategori ${CAT_KIND[cat.kind][0].toLowerCase()} lain dulu untuk menampungnya.`, `${label} is used by ${parts}. Create another ${CAT_KIND[cat.kind][1].toLowerCase()} category first to take them over.`))}</p>`, t("Tutup", "Close"));
+    return;
+  }
+  const body = `<p class="muted">${esc(t(`${label} dipakai ${parts}. Pilih kategori pengganti; semuanya dipindah ke sana. Tidak bisa dibatalkan.`, `${label} is used by ${parts}. Pick a replacement; everything moves there. This can't be undone.`))}</p>
+    ${select("replacement", t("Kategori pengganti", "Replacement category"), options.map((o) => [o.id, catName(o)]), options[0]!.id)}`;
+  const f = await dialog(t(`Hapus ${label}?`, `Delete ${label}?`), body, t("Pindahkan dan hapus", "Move and delete"), true);
+  if (!f) return;
+  const replacement = String(f.get("replacement") ?? "");
+  if (options.some((o) => o.id === replacement)) write(replacement);
 }
 
 void pairKey; void fetchRates;

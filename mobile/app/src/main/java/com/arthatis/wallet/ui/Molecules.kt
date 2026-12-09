@@ -32,7 +32,11 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Receipt
-import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Payments
@@ -67,38 +71,31 @@ import com.arthatis.wallet.core.Wallet
 import com.arthatis.wallet.core.WalletKind
 import com.arthatis.wallet.core.legacyIcon
 
-/** Icons belong to top-level categories only; keys look like `exp:belanja` (sub-categories have no icon of their own). */
-fun categoryIcon(key: String?): ImageVector {
-    val prefix = key?.substringBefore(':', "")
-    val slug = key?.substringAfter(':', "")?.substringBefore('/')
-    if (prefix == "trf") return Icons.Rounded.SwapHoriz
-    return when (slug) {
-        "makanan-minuman" -> Icons.Rounded.Restaurant
-        "belanja" -> Icons.Rounded.ShoppingBag
-        "tagihan" -> Icons.Rounded.Bolt
-        "transportasi" -> Icons.Rounded.DirectionsCar
-        "hiburan" -> Icons.Rounded.Movie
-        "keluarga" -> Icons.Rounded.Home
-        "kesehatan" -> Icons.Rounded.MedicalServices
-        "cicilan" -> Icons.Rounded.CreditCard
-        "tabungan" -> Icons.Rounded.Savings
-        "acara-sosial" -> Icons.Rounded.CardGiftcard
-        else -> legacyCategoryIcon(key)
-    }
-}
+/** Icon of a category (a sub-category passes its root). No category: transfer arrows for transfers, otherwise cash. */
+fun categoryIcon(c: com.arthatis.wallet.core.Category?, transfer: Boolean = false): ImageVector =
+    categoryIconOf(if (c == null) (if (transfer) "transfer" else "cash") else com.arthatis.wallet.core.categoryIconKey(c.key, c.icon))
 
-private fun legacyCategoryIcon(key: String?): ImageVector = when (key) {
+/** Drawing for one of [com.arthatis.wallet.core.categoryIconKeys]; the web draws the same meanings. */
+fun categoryIconOf(key: String): ImageVector = when (key) {
     "food" -> Icons.Rounded.Restaurant
     "shopping" -> Icons.Rounded.ShoppingBag
     "bills" -> Icons.Rounded.Bolt
     "transport" -> Icons.Rounded.DirectionsCar
-    "fuel" -> Icons.Rounded.LocalGasStation
-    "fun" -> Icons.Rounded.Movie
+    "entertainment" -> Icons.Rounded.Movie
     "home" -> Icons.Rounded.Home
     "health" -> Icons.Rounded.MedicalServices
-    "salary" -> Icons.Rounded.Work
-    "other_income" -> Icons.Rounded.Payments
+    "credit" -> Icons.Rounded.CreditCard
+    "savings" -> Icons.Rounded.Savings
+    "gift" -> Icons.Rounded.CardGiftcard
     "transfer" -> Icons.Rounded.SwapHoriz
+    "work" -> Icons.Rounded.Work
+    "store" -> Icons.Rounded.Store
+    "trending" -> Icons.AutoMirrored.Rounded.TrendingUp
+    "school" -> Icons.Rounded.School
+    "refund" -> Icons.Rounded.Replay
+    "loan" -> Icons.Rounded.AttachMoney
+    "bank" -> Icons.Rounded.AccountBalance
+    "topup" -> Icons.Rounded.AddCircle
     else -> Icons.Rounded.Payments
 }
 

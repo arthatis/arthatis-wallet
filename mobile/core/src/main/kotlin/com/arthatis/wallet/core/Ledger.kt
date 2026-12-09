@@ -78,15 +78,6 @@ fun periodFlow(
     return Flow(income, expense)
 }
 
-/**
- * Cash and investment wallets by balance in [currency], highest first, then credit cards (a card's limit is not the
- * user's money, so a card never ranks as a top asset). A wallet whose rate is missing is ranked by its own amount.
- */
-fun walletsByBalance(wallets: List<Wallet>, txs: List<Tx>, currency: String, rates: Rates): List<Wallet> {
-    val (cards, assets) = wallets.partition { it.kind.isCredit }
-    return assets.sortedByDescending { w -> walletBalance(w, txs).let { rates.convert(it, w.currency, currency) ?: it } } + cards
-}
-
 /** Balance of every wallet at [at] (millis, exclusive): opening balances + transactions before that moment, in [currency]. */
 fun netWorthAt(wallets: List<Wallet>, txs: List<Tx>, currency: String, rates: Rates, at: Long): Long? =
     totalBalance(wallets, txs.filter { it.occurredAt < at }, currency, rates)

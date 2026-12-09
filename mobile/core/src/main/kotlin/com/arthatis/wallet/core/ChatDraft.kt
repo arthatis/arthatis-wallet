@@ -28,6 +28,9 @@ private val keywords = mapOf(
     "sewa" to "exp:tagihan", "rent" to "exp:tagihan",
     "netflix" to "exp:hiburan", "movie" to "exp:hiburan", "bioskop" to "exp:hiburan",
     "obat" to "exp:kesehatan", "dokter" to "exp:kesehatan", "apotek" to "exp:kesehatan", "kesehatan" to "exp:kesehatan",
+    "gaji" to "inc:gaji", "salary" to "inc:gaji", "bonus" to "inc:gaji",
+    "dividen" to "inc:investasi", "dividend" to "inc:investasi",
+    "refund" to "inc:pengembalian-dana", "cashback" to "inc:pengembalian-dana", "reimburse" to "inc:pengembalian-dana",
 )
 
 /**

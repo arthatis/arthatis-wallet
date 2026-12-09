@@ -156,7 +156,7 @@ class ChatEngine(private val prefs: Prefs, private val serverHttp: Http) {
 
     suspend fun reply(sentence: String, ledger: Ledger, rates: Rates, currency: String, lang: String = "en", history: List<Turn> = emptyList()): ChatReply {
         val wallets = ledger.liveWallets.map { NamedRef(it.id, it.name) }
-        val categories = ledger.liveCategories.filter { it.parentId == null && !it.hidden }.map { CategoryRef(it.id, it.key, it.name, it.kind) }
+        val categories = ledger.liveCategories.filter { it.parentId == null }.map { CategoryRef(it.id, it.key, it.name, it.kind) }
         // A sentence that parses as a transaction becomes a draft, whatever engine is available.
         parseChat(sentence, currency, wallets, categories)?.let { return ChatReply.Draft(it, Engine.Local) }
         // Not a simple "bakso 25k"? Let the active engine try to extract an entry, but only when there is a number in it.
@@ -210,7 +210,7 @@ class ChatEngine(private val prefs: Prefs, private val serverHttp: Http) {
     /** Turns a free sentence into a draft through the same engine chain as chat. Null = not an entry / no engine. */
     private suspend fun llmDraft(sentence: String, ledger: Ledger, currency: String): ChatReply.Draft? {
         val wallets = ledger.liveWallets
-        val cats = ledger.liveCategories.filter { it.parentId == null && !it.hidden && it.kind != EntryKind.transfer }
+        val cats = ledger.liveCategories.filter { it.parentId == null && it.kind != EntryKind.transfer }
         val system = "Extract ONE wallet entry from the user's sentence. A move between the user's own wallets " +
             "(transfer, tf, kirim, pindah, top up, tarik tunai) is kind transfer: wallet = source, to_wallet = destination. Reply ONLY with JSON: " +
             "{\"kind\":\"expense|income|transfer\",\"amount\":<number in $currency>,\"category\":\"<one of: ${cats.joinToString { it.key ?: it.name }}>\"," +
@@ -261,7 +261,7 @@ class ChatEngine(private val prefs: Prefs, private val serverHttp: Http) {
      * on-device parser.
      */
     suspend fun readReceipt(ocrText: String, ledger: Ledger, currency: String): ReceiptRead {
-        val cats = ledger.liveCategories.filter { it.parentId == null && !it.hidden && it.kind == EntryKind.expense }
+        val cats = ledger.liveCategories.filter { it.parentId == null && it.kind == EntryKind.expense }
         val onReceipt = com.arthatis.wallet.core.amountsIn(ocrText, currency)
         val system = "You read shop receipts from OCR text. Reply ONLY with JSON: {\"items\":[{\"name\":\"...\",\"amount\":<number in $currency>}]," +
             "\"extras\":[{\"name\":\"...\",\"amount\":<number>,\"type\":\"charge|discount|payment\"}],\"total\":<number or null>," +
@@ -307,7 +307,7 @@ class ChatEngine(private val prefs: Prefs, private val serverHttp: Http) {
     suspend fun readEmail(mail: com.arthatis.wallet.email.MailItem, ledger: Ledger, currency: String): com.arthatis.wallet.email.EmailDraft? {
         val wallets = ledger.liveWallets
         val refs = wallets.map { NamedRef(it.id, it.name) }
-        val cats = ledger.liveCategories.filter { it.parentId == null && !it.hidden && it.kind != EntryKind.transfer }
+        val cats = ledger.liveCategories.filter { it.parentId == null && it.kind != EntryKind.transfer }
         val system = "You read bank and e-wallet notification emails for a personal money app. If the email reports ONE completed " +
             "transaction of the account owner, reply ONLY with JSON: {\"kind\":\"expense|income\",\"amount\":<number>,\"currency\":\"IDR|USD|SGD|MYR|EUR\"," +
             "\"wallet\":\"<one of: ${wallets.joinToString { it.name }} or empty>\",\"category\":\"<one of: ${cats.joinToString { it.key ?: it.name }}>\"," +
@@ -327,7 +327,7 @@ class ChatEngine(private val prefs: Prefs, private val serverHttp: Http) {
             return com.arthatis.wallet.email.EmailDraft(draftId, mail.messageId, mail.from, mail.subject, mail.receivedAt, kind, minor, cur, wallet, cat?.id, o.str("note") ?: mail.subject, engine.name)
         }
         val guess = com.arthatis.wallet.core.parseBankEmail(mail.subject, mail.text, currency) ?: return null
-        val categories = ledger.liveCategories.filter { it.parentId == null && !it.hidden }.map { CategoryRef(it.id, it.key, it.name, it.kind) }
+        val categories = ledger.liveCategories.filter { it.parentId == null }.map { CategoryRef(it.id, it.key, it.name, it.kind) }
         val cat = parseChat("${guess.counterpart ?: mail.subject} 1", currency, emptyList(), categories)?.categoryId?.takeIf { id -> ledger.category(id)?.kind == guess.kind }
         return com.arthatis.wallet.email.EmailDraft(draftId, mail.messageId, mail.from, mail.subject, mail.receivedAt, guess.kind, guess.amountMinor, guess.currency, guessedWallet, cat, guess.counterpart ?: mail.subject, Engine.Local.name)
     }

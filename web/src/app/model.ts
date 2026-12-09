@@ -9,7 +9,11 @@ export type Frequency = "daily" | "weekly" | "monthly" | "yearly";
 
 interface Syncable { id: string; updatedAt: number; deletedAt: number | null }
 /** creditLimitMinor/dueDay: credit cards only. The limit is information, never a balance. */
-export interface Wallet extends Syncable { name: string; kind: WalletKind; currency: string; openingMinor: number; position: number; icon?: string | null; color?: string | null; creditLimitMinor?: number | null; dueDay?: number | null }
+/**
+ * parentId set = sub-wallet of that investment wallet (one level only; kind `investasi` and the parent's currency).
+ * A parent's shown balance is its own ("not allocated") plus its subs' (walletTotal); `position` orders subs within the parent.
+ */
+export interface Wallet extends Syncable { name: string; kind: WalletKind; currency: string; openingMinor: number; position: number; icon?: string | null; color?: string | null; creditLimitMinor?: number | null; dueDay?: number | null; parentId?: string | null }
 /**
  * parentId set = sub-category (no colour or icon of its own: it inherits the root's colour). Missing or null = root category.
  * icon: roots only; a CategoryIcon name, null/missing = derived from the key (see categoryIconName).
@@ -166,6 +170,30 @@ export class Rates {
 
 export const live = <T extends Syncable>(xs: T[]) => xs.filter((x) => x.deletedAt === null);
 
+// --- Manual wallet order (Wallet.position, synced). Mirror of mobile/core/.../core/WalletOrder.kt. ---------------------
+/** `list` with the item at `from` moved to `to`. */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const out = [...list]; const [x] = out.splice(from, 1); out.splice(to, 0, x!); return out;
+}
+/** Wallets whose `position` differs from their index in `ordered`, with the new position. */
+export const walletPositionWrites = (ordered: Wallet[]): Wallet[] => ordered.flatMap((w, i) => (w.position === i ? [] : [{ ...w, position: i }]));
+/**
+ * Where a new wallet goes in `liveWallets` (already in order): a credit card at the end, anything else just above the
+ * first card, so cards start out at the bottom. Returns the new position and the wallets that shift down.
+ */
+export function walletInsertion(liveWallets: Wallet[], isCard: boolean): { at: number; shifted: Wallet[] } {
+  const firstCard = liveWallets.findIndex((w) => w.kind === "kartu");
+  const at = isCard || firstCard < 0 ? liveWallets.length : firstCard;
+  const shifted = liveWallets.flatMap((w, i) => { const p = i < at ? i : i + 1; return w.position === p ? [] : [{ ...w, position: p }]; });
+  return { at, shifted };
+}
+/** The first `count` cash/investment wallets in the user's order (dashboard). Credit cards are never shown there. */
+export const homeWallets = (liveWallets: Wallet[], count: number) =>
+  topWallets(liveWallets).filter((w) => w.kind !== "kartu").slice(0, count);
+/** Wallets without a parent (sub-wallets are left out), in the user's order. The wallet list, arrange mode and new-wallet placement use these. */
+export const topWallets = (wallets: Wallet[]) => live(wallets).filter((w) => !w.parentId).sort((a, b) => a.position - b.position);
+
 export function balance(w: Wallet, txs: Tx[]): number {
   let t = w.openingMinor;
   for (const x of txs) {
@@ -175,6 +203,68 @@ export function balance(w: Wallet, txs: Tx[]): number {
     else if (x.kind === "transfer") { if (x.walletId === w.id) t -= x.amountMinor; if (x.toWalletId === w.id) t += x.toAmountMinor ?? x.amountMinor; }
   }
   return t;
+}
+
+// --- Sub-wallets (investment wallets only). Mirror of the phone's Ledger.kt. ----------------------------------------
+/** Only a top-level investment wallet can have sub-wallets. */
+export const canHaveSubs = (w: Wallet) => w.kind === "investasi" && !w.parentId;
+/** Live sub-wallets of `parent`, in their order. */
+export const subWallets = (parent: Wallet, wallets: Wallet[]) =>
+  live(wallets).filter((w) => w.parentId === parent.id).sort((a, b) => a.position - b.position);
+/** Shown balance: the wallet's own balance plus every live sub-wallet's. totalBalance sums per record, so nothing counts twice. */
+export const walletTotal = (w: Wallet, wallets: Wallet[], txs: Tx[]) =>
+  subWallets(w, wallets).reduce((n, s) => n + balance(s, txs), balance(w, txs));
+/** True when `sub` may be a sub-wallet of `parent`: an investment wallet in the parent's currency, one level only. */
+export const validSubWallet = (sub: Pick<Wallet, "kind" | "currency" | "id">, parent: Wallet) =>
+  canHaveSubs(parent) && sub.id !== parent.id && sub.kind === "investasi" && sub.currency === parent.currency;
+/** "Binance / BTC" for a sub-wallet, the plain name otherwise (CSV, lists, reports). */
+export function walletPath(w: Wallet, wallets: Wallet[]): string {
+  const parent = w.parentId ? wallets.find((x) => x.id === w.parentId) : undefined;
+  return parent ? `${parent.name} / ${w.name}` : w.name;
+}
+/** Position for a new sub-wallet of `parent`: after its other subs. */
+export const nextSubPosition = (parent: Wallet, wallets: Wallet[]) => Math.max(-1, ...subWallets(parent, wallets).map((s) => s.position)) + 1;
+
+/** Default categories of a value adjustment (ids of the seeded defaults). */
+export const REVALUATION_CATEGORIES = {
+  gain: { categoryId: "cat_inc:investasi", subCategoryId: "cat_inc:investasi/kenaikan-nilai" },
+  loss: { categoryId: "cat_exp:investasi", subCategoryId: "cat_exp:investasi/penurunan-nilai" },
+} as const;
+export const REVALUATION_NOTE = "Penyesuaian nilai";
+
+/**
+ * "Perbarui nilai": the income (gain) or expense (loss) that takes `w`'s own balance to `newValueMinor`, with the
+ * "Kenaikan Nilai" / "Penurunan Nilai" defaults unless `category` is given. Null when nothing changes.
+ */
+export function revaluation(w: Wallet, txs: Tx[], newValueMinor: number, at: number,
+  category?: { categoryId: string | null; subCategoryId: string | null }): Tx | null {
+  const diff = newValueMinor - balance(w, txs);
+  if (diff === 0) return null;
+  const kind: EntryKind = diff > 0 ? "income" : "expense";
+  const cat = category ?? REVALUATION_CATEGORIES[diff > 0 ? "gain" : "loss"];
+  return {
+    id: newId(), walletId: w.id, toWalletId: null, categoryId: cat.categoryId, subCategoryId: cat.subCategoryId, kind,
+    amountMinor: Math.abs(diff), toAmountMinor: null, rate: null, note: REVALUATION_NOTE, occurredAt: at, recurringId: null, updatedAt: 0, deletedAt: null,
+  };
+}
+
+/**
+ * Deleting a sub-wallet: its transactions and recurring entries move to the parent and its opening balance is added to
+ * the parent's, so the parent's total stays the same. Returns every record to save (the sub with deletedAt set first).
+ */
+export function subWalletDeletion(sub: Wallet, wallets: Wallet[], txs: Tx[], recurring: Recurring[], now: number) {
+  const parent = wallets.find((w) => w.id === sub.parentId);
+  if (!parent) throw new Error("not a sub-wallet");
+  return {
+    wallets: [{ ...sub, deletedAt: now }, { ...parent, openingMinor: parent.openingMinor + sub.openingMinor }],
+    // Same as the phone: a parent-sub transfer would become parent to parent. Without a fee it never changed the total,
+    // so it is deleted; with a fee it stays, so the fee is still counted.
+    txs: live(txs).filter((t) => t.walletId === sub.id || t.toWalletId === sub.id).map((t) => {
+      const m = { ...t, walletId: t.walletId === sub.id ? parent.id : t.walletId, toWalletId: t.toWalletId === sub.id ? parent.id : t.toWalletId };
+      return m.kind === "transfer" && m.walletId === m.toWalletId && !m.feeMinor ? { ...m, deletedAt: now } : m;
+    }),
+    recurring: live(recurring).filter((r) => r.walletId === sub.id).map((r) => ({ ...r, walletId: parent.id })),
+  };
 }
 
 /** Net worth: cash + investments + credit cards (card debt is negative and subtracts). Same as the phone. */
@@ -265,7 +355,7 @@ export function toCsv(l: Ledger): string {
   const rows = [CSV_HEADER_SUB];
   for (const t of [...live(l.txs)].sort((a, b) => a.occurredAt - b.occurredAt)) {
     const src = w.get(t.walletId); const cur = src?.currency ?? "IDR"; const dst = t.toWalletId ? w.get(t.toWalletId) : undefined;
-    rows.push([new Date(t.occurredAt).toISOString().slice(0, 10), q(src?.name ?? ""), t.kind, q(c.get(t.categoryId ?? "")?.name ?? ""), toMajor(t.amountMinor, cur), src?.currency ?? "", q(dst?.name ?? ""), t.toAmountMinor != null && dst ? toMajor(t.toAmountMinor, dst.currency) : "", q(t.note), q(c.get(t.subCategoryId ?? "")?.name ?? "")].join(","));
+    rows.push([new Date(t.occurredAt).toISOString().slice(0, 10), q(src ? walletPath(src, l.wallets) : ""), t.kind, q(c.get(t.categoryId ?? "")?.name ?? ""), toMajor(t.amountMinor, cur), src?.currency ?? "", q(dst ? walletPath(dst, l.wallets) : ""), t.toAmountMinor != null && dst ? toMajor(t.toAmountMinor, dst.currency) : "", q(t.note), q(c.get(t.subCategoryId ?? "")?.name ?? "")].join(","));
   }
   return rows.join("\n") + "\n";
 }
@@ -300,13 +390,27 @@ export function csvToArchive(csv: string, l: Ledger): ArchiveData | null {
   if (header !== CSV_HEADER && header !== CSV_HEADER_SUB) return null;
   const now = Date.now();
   const out: ArchiveData = { version: 1, createdAt: now, device: "CSV", wallets: [], categories: [], transactions: [], recurring: [], rates: [], profile: null, sharedWallets: [] };
-  const wallets = new Map<string, Wallet>(l.wallets.filter((w) => w.deletedAt === null).map((w) => [w.name, w]));
+  // Keyed by the CSV name: "Binance / BTC" for a sub-wallet (walletPath), the plain name otherwise.
+  const wallets = new Map<string, Wallet>(live(l.wallets).map((w) => [walletPath(w, l.wallets), w]));
   // Existing live categories, so a row points at them instead of creating a copy. Roots: by kind + name; subs: by parent id + name.
   const cats = new Map<string, Category>();
   for (const k of l.categories) if (k.deletedAt === null) cats.set(k.parentId ? `sub|${k.parentId}|${k.name}` : `root|${k.kind}|${k.name}`, k);
+  // "Parent / Sub" names a sub-wallet of an investment wallet. Parents only named that way are created as investment wallets.
+  const names = rows.slice(1).flatMap((line) => { const f = splitCsv(line); return [f[1] ?? "", f[6] ?? ""]; }).filter((n) => n.trim());
+  const split = (name: string): [string, string] | null => { const i = name.indexOf(" / "); return i > 0 && i + 3 < name.length ? [name.slice(0, i), name.slice(i + 3)] : null; };
+  const subParents = new Set(names.filter((n) => !wallets.has(n)).map(split).filter((x): x is [string, string] => !!x).map(([p]) => p));
   const wallet = (name: string, currency: string): Wallet => {
-    let w = wallets.get(name);
-    if (!w) { w = { id: stableId("w", name, currency), name, kind: "biasa", currency, openingMinor: 0, position: wallets.size, updatedAt: now, deletedAt: null }; wallets.set(name, w); out.wallets.push(w); }
+    let w = wallets.get(name); if (w) return w;
+    const parts = split(name);
+    const parent = parts && (wallets.get(parts[0]) ?? (subParents.has(parts[0]) ? wallet(parts[0], currency) : undefined));
+    if (parts && parent && canHaveSubs(parent)) {
+      const subs = [...wallets.values()].filter((x) => x.parentId === parent.id);
+      w = { id: stableId("w", name, parent.currency), name: parts[1], kind: "investasi", currency: parent.currency, openingMinor: 0, position: subs.length, updatedAt: now, deletedAt: null, parentId: parent.id };
+    } else {
+      const top = [...wallets.values()].filter((x) => !x.parentId).length;
+      w = { id: stableId("w", name, currency), name, kind: subParents.has(name) ? "investasi" : "biasa", currency, openingMinor: 0, position: top, updatedAt: now, deletedAt: null };
+    }
+    wallets.set(name, w); out.wallets.push(w);
     return w;
   };
   const category = (name: string, kind: EntryKind, parent?: Category): Category => {

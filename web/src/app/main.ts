@@ -2,15 +2,16 @@ import { buildReport, printReport } from "./report";
 import { aiSettings, loadApiKey, reply, saveAiSettings, saveApiKey } from "./ai";
 import { approveMember, contribute, createInvite, editGroupAppearance, groupDetailPage, groupsPage, listGroups, loadGroup, loadPreviews, publishProfile, vote, type GroupRow, type GroupView } from "./bareng";
 import { avatar, avatarDialog } from "./avatar";
-import { ENTITY, CURRENCIES, buildTransfer, evaluate, formatMinor, groupAmount, newId, pairKey } from "./model";
+import { ENTITY, CURRENCIES, buildTransfer, evaluate, formatMinor, groupAmount, newId, pairKey, topWallets, type EntryKind } from "./model";
 import * as A from "./admin";
 import * as P from "./pages";
+import { rootCategories } from "./categories";
 import { buildRates, cachedRates, fetchRates } from "./rates";
 import { session, onChange, type LinkState } from "./session";
 import QRCode from "qrcode";
 import pkg from "../../package.json";
 import { DEMO, demoGroupRows, installDemoGuard } from "./demo";
-import { asset, bindAmountInputs, fitAmounts, $, applyTheme, confirmDialog, dialog, esc, field, icon, lang, select, setLang, setTheme, t, theme, toast } from "./ui";
+import { asset, bindAmountInputs, fitAmounts, $, applyTheme, confirmDialog, dialog, emptyState, esc, field, icon, lang, select, setLang, setTheme, t, theme, toast } from "./ui";
 
 type Page = "dashboard" | "transactions" | "wallets" | "bareng" | "reports" | "ai" | "data" | "settings" | "security" | "admin" | "currencies";
 const NAV: [Page, string, string, string][] = [
@@ -48,7 +49,7 @@ const ctx = (): P.Ctx => {
 };
 
 function go(p: string) {
-  page = p as Page; openGroup = null; location.hash = `/${page}`;
+  page = p as Page; openGroup = null; P.walletArrange.order = null; P.walletView.id = null; location.hash = `/${page}`;
   if (p === "security") void loadSessions().then(render);
   if (p === "admin") void refreshAdmin();
   render();
@@ -166,14 +167,34 @@ async function openGroupById(id: string) {
 let apiKey = "";
 function aiPage(c: P.Ctx): string {
   const s = aiSettings();
-  const msgs = chat.map((m) => `<div style="display:flex;justify-content:${m.me ? "flex-end" : "flex-start"}"><div style="max-width:70%;padding:12px;border-radius:16px;background:${m.me ? "var(--primaryContainer)" : "var(--surfaceContainerHigh)"};white-space:pre-wrap">${m.html}</div></div>`).join("");
-  return `<div class="grid cols-2" style="align-items:start"><div class="card"><div class="section-title">Ollie · Chat AI</div><p class="muted small">${t("Ketik transaksi (“bakso 25k”) untuk membuat draf, atau tanya soal keuanganmu. Draf selalu menunggu konfirmasimu.", "Type an entry (“lunch 25k”) to make a draft, or ask about your money. Drafts always wait for your confirmation.")}</p><div style="display:grid;gap:8px;max-height:420px;overflow:auto">${msgs || `<p class="muted">${t("Halo! Aku Ollie.", "Hi! I'm Ollie.")}</p>`}</div><div class="search"><input id="chat-in" placeholder="${t("Tanya Ollie…", "Ask Ollie…")}" autocomplete="off"><button class="btn sm" data-act="chat-send" aria-label="${t("Kirim", "Send")}">${icon("send")}</button></div></div>
-  <div class="card"><div class="section-title">${t("AI & privasi", "AI & privacy")}</div><p class="muted">${t("Di web, Gemini Nano tidak tersedia (hanya di HP). Pilih salah satu — keduanya mengirim teks pertanyaan keluar dari browser, tanpa E2EE.", "Gemini Nano isn't available on the web (phone only). Pick one — both send the question text out of the browser, without E2EE.")}</p>
+  const provider = { anthropic: "Anthropic", openai: "OpenAI", deepseek: "DeepSeek" }[s.provider];
+  // The engine that answers first, same order as the phone (without Gemini Nano, which the web can't run).
+  const engine = s.server ? t("AI server", "Server AI") : s.cloud ? t(`API pribadi · ${provider}`, `Own API · ${provider}`) : t("Parser lokal", "Local parser");
+  const msgs = chat.map((m) => `<div class="chat-msg ${m.me ? "me" : "ai"}">${m.html}</div>`).join("");
+  const wallets = topWallets(c.ledger.wallets);
+  const examples: [string, string][] = [
+    [t("bakso 25k", "lunch 25k"), t("Catat pengeluaran", "Record an expense")],
+    [t("pengeluaran terbesar bulan ini?", "biggest spending this month?"), t("Tanya soal uangmu", "Ask about your money")],
+    [t("sisa anggaran makan?", "food budget left?"), t("Cek anggaran", "Check a budget")],
+    ...(wallets.length > 1 ? [[t(`tf 100k dari ${wallets[0]!.name} ke ${wallets[1]!.name}`, `transfer 100k from ${wallets[0]!.name} to ${wallets[1]!.name}`), t("Buat transfer", "Make a transfer")] as [string, string]] : []),
+  ];
+  const empty = `<div class="chat-empty">${emptyState("wave", t("Halo! Aku Ollie. Ketik transaksi untuk membuat draf, atau tanya soal keuanganmu.", "Hi! I'm Ollie. Type an entry to make a draft, or ask about your money."), true)}
+    <div class="chat-examples">${examples.map(([q, why]) => `<button class="chat-example" data-act="chat-example" data-q="${esc(q)}"><b>${esc(q)}</b><span class="muted small">${esc(why)}</span></button>`).join("")}</div></div>`;
+  const outside = s.server || s.cloud;
+  const step = (on: boolean, n: number, title: string, sub: string) => `<li class="${on ? "" : "off"}"><span class="step-n">${n}</span><span class="texts"><b>${title}</b><span class="muted small">${sub}</span></span></li>`;
+  return `<div class="ai-layout">
+  <section class="card chat-card"><div class="chat-head"><img src="${asset("design/wave.png")}" alt=""><div class="texts"><b>Ollie · Chat AI</b><span class="muted small">${t("Draf selalu menunggu konfirmasimu.", "Drafts always wait for your confirmation.")}</span></div><span class="pill">${esc(engine)}</span></div>
+    <div class="chat-log" id="chat-log">${msgs || empty}</div>
+    <div class="search chat-input"><input id="chat-in" placeholder="${t("Tanya Ollie…", "Ask Ollie…")}" autocomplete="off"><button class="btn sm" data-act="chat-send" aria-label="${t("Kirim", "Send")}">${icon("send")}</button></div></section>
+  <section class="card"><div class="section-title">${t("AI & privasi", "AI & privacy")}</div>
+    <p class="muted small">${t("Ollie memakai mesin pertama yang aktif. Gemini Nano hanya ada di HP.", "Ollie uses the first engine that is on. Gemini Nano is phone only.")}</p>
+    <ol class="engine-steps">${step(s.server, 1, t("AI di servermu (Ollama)", "AI on your server (Ollama)"), t("Diatur lewat OLLAMA_URL di server.", "Configured with OLLAMA_URL on the server."))}${step(s.cloud, 2, t("API pribadi (kunci milikmu)", "Your own API key"), s.cloud ? provider : t("Mati", "Off"))}${step(true, 3, t("Parser lokal", "Local parser"), t("Selalu ada, tanpa internet. Hanya mengenali transaksi sederhana.", "Always there, offline. Understands simple entries only."))}</ol>
     <label class="row"><span class="texts"><b>${t("AI di servermu (Ollama)", "AI on your server (Ollama)")}</b><span class="muted small">${t("Diatur lewat OLLAMA_URL di server.", "Configured with OLLAMA_URL on the server.")}</span></span><span class="switch"><input type="checkbox" id="ai-server" ${s.server ? "checked" : ""}><i></i></span></label>
     <label class="row"><span class="texts"><b>${t("API pribadi (kunci milikmu)", "Your own API key")}</b><span class="muted small">${t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.")}</span></span><span class="switch"><input type="checkbox" id="ai-cloud" ${s.cloud ? "checked" : ""}><i></i></span></label>
-    <div id="ai-cloud-box" class="${s.cloud ? "" : "hidden"}" style="display:grid;gap:12px">${select("provider", t("Penyedia", "Provider"), [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["deepseek", "DeepSeek"]], s.provider)}${field("apikey", t("Kunci API", "API key"), apiKey, { secret: true, hint: apiKey ? t("Tersimpan terenkripsi di browser ini.", "Stored encrypted in this browser.") : t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.") })}${field("model", t("Nama model (opsional)", "Model name (optional)"), s.model)}</div>
-    <button class="btn tonal" data-act="save-ai" style="width:fit-content">${t("Simpan", "Save")}</button>
-    <p class="muted small">${t("Server menyimpan data hanya sebagai ciphertext. AI hanya melihat ringkasan yang dikirim browsermu sendiri.", "The server only stores ciphertext. The AI only sees the summary your own browser sends.")} (${esc(c.currency)})</p></div></div>`;
+    <div id="ai-cloud-box" class="${s.cloud ? "" : "hidden"}" style="display:grid;gap:12px">${select("provider", t("Penyedia", "Provider"), [["anthropic", "Anthropic"], ["openai", "OpenAI"], ["deepseek", "DeepSeek"]], s.provider)}${field("apikey", t("Kunci API", "API key"), apiKey, { secret: true, hint: t("Disimpan terenkripsi di browser ini.", "Stored encrypted in this browser.") })}${field("model", t("Nama model (opsional)", "Model name (optional)"), s.model)}</div>
+    ${outside ? `<div class="info-box">${icon("lock")}<span>${t("Mesin ini menerima teks pertanyaanmu dari browser, tanpa E2EE.", "This engine receives your question text from the browser, without E2EE.")}</span></div>` : ""}
+    <button class="btn tonal" data-act="save-ai">${t("Simpan", "Save")}</button>
+    <p class="muted small">${t("Server menyimpan datamu hanya sebagai ciphertext. AI hanya melihat ringkasan yang dikirim browsermu sendiri", "The server only stores ciphertext. The AI only sees the summary your own browser sends")} (${esc(c.currency)}).</p></section></div>`;
 }
 
 // --- Settings & security (W04) ------------------------------------------------------------------
@@ -237,7 +258,11 @@ function wire(c: P.Ctx) {
     const el = $<HTMLInputElement>("#q")!; el.focus(); el.setSelectionRange(pos, pos);
   });
   $("#import-file")?.addEventListener("change", async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) await P.importFile(c, f); });
+  const arrange = $("#wallet-arrange");
+  if (arrange) P.wireWalletArrange(arrange, (order) => { P.walletArrange.order = order; });
   $("#ai-cloud")?.addEventListener("change", (e) => { $("#ai-cloud-box")!.classList.toggle("hidden", !(e.target as HTMLInputElement).checked); });
+  // Newest message in view.
+  const log = $("#chat-log"); if (log) log.scrollTop = log.scrollHeight;
   $("#chat-in")?.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void sendChat(c); });
   const failed = () => toast(t("Gagal.", "Failed."));
   handlers = {
@@ -248,9 +273,22 @@ function wire(c: P.Ctx) {
     filter: (el) => { txState.f = el.dataset.f!; render(); },
     "add-tx": () => void P.txDialog(c),
     "edit-tx": (el) => { const x = c.ledger.txs.find((y) => y.id === el.dataset.id); if (x) void P.txDialog(c, x); },
-    transfer: () => void P.transferDialog(c),
+    transfer: (el) => void P.transferDialog(c, { from: el.dataset.from }),
     "add-wallet": () => void P.walletDialog(c),
     "edit-wallet": (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.walletDialog(c, w); },
+    // Investment wallet: its detail page with sub-wallets (from the wallet list or the dashboard).
+    "open-wallet": (el) => { if (page !== "wallets") go("wallets"); P.walletView.id = el.dataset.id!; render(); },
+    "back-wallets": () => { P.walletView.id = null; render(); },
+    "edit-wallet-form": (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.walletDialog(c, w); },
+    "sub-add": (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.subWalletDialog(c, w); },
+    "sub-edit": (el) => {
+      const s = c.ledger.wallets.find((y) => y.id === el.dataset.id); const parent = s && c.ledger.wallets.find((y) => y.id === s.parentId);
+      if (s && parent) void P.subWalletDialog(c, parent, s);
+    },
+    "sub-del": (el) => { const s = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (s) void P.deleteSubWallet(c, s); },
+    "sub-up": (el) => { const s = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (s) P.moveSubWallet(c, s, -1); },
+    "sub-down": (el) => { const s = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (s) P.moveSubWallet(c, s, 1); },
+    revalue: (el) => { const w = c.ledger.wallets.find((y) => y.id === el.dataset.id); if (w) void P.revalueDialog(c, w); },
     "add-recurring": () => void P.recurringDialog(c),
     "edit-recurring": (el) => { const r = c.ledger.recurring.find((y) => y.id === el.dataset.id); if (r) void P.recurringDialog(c, r); },
     "toggle-recurring": (el) => { const r = c.ledger.recurring.find((y) => y.id === el.dataset.id); if (r) session.put(ENTITY.recurring, { ...r, paused: !r.paused }); },
@@ -259,9 +297,17 @@ function wire(c: P.Ctx) {
     "export-arthatis": () => void P.exportArthatis(c),
     "export-csv": () => P.exportCsv(c),
     "cat-toggle": (el) => { const id = el.dataset.id!; if (P.openCats.has(id)) P.openCats.delete(id); else P.openCats.add(id); render(); },
-    "cat-hide": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) session.put(ENTITY.category, { ...k, hidden: !k.hidden }); },
+    "cat-tab": (el) => { P.catTab.kind = el.dataset.k as EntryKind; render(); },
+    "cat-add": () => void P.categoryDialog(c),
     "cat-add-sub": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k) void P.subCategoryDialog(c, k); },
-    "cat-edit": (el) => { const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (k && !k.parentId) void P.categoryDialog(c, k); },
+    "cat-edit": (el) => {
+      const k = c.ledger.categories.find((y) => y.id === el.dataset.id); if (!k) return;
+      const parent = k.parentId ? c.ledger.categories.find((y) => y.id === k.parentId) : undefined;
+      if (parent) void P.subCategoryDialog(c, parent, k); else void P.categoryDialog(c, k);
+    },
+    arrange: () => { P.walletArrange.order = topWallets(c.ledger.wallets).map((w) => w.id); render(); },
+    "arrange-cancel": () => { P.walletArrange.order = null; render(); },
+    "arrange-done": () => { P.saveWalletOrder(c); render(); },
     "open-group": (el) => {
       // From the dashboard card: switch to Bareng first so the detail shows there.
       if (page !== "bareng") { page = "bareng"; location.hash = "/bareng"; }
@@ -282,6 +328,7 @@ function wire(c: P.Ctx) {
     "admin-resume": async (el) => { if (await A.vaultAction("resume", el.dataset.id!)) await refreshAdmin(); },
     "admin-delete": async (el) => { if (await A.vaultAction("delete", el.dataset.id!)) await refreshAdmin(); },
     "chat-send": () => void sendChat(c),
+    "chat-example": (el) => { const i = $<HTMLInputElement>("#chat-in"); if (i) { i.value = el.dataset.q ?? ""; void sendChat(c); } },
     "export-pdf": () => {
       const from = $<HTMLInputElement>("#rep-from")?.value ?? ""; const to = $<HTMLInputElement>("#rep-to")?.value ?? "";
       P.reportRange.from = from; P.reportRange.to = to;
@@ -365,8 +412,10 @@ async function sendChat(c: P.Ctx) {
     const toW = d.toWalletId ? c.ledger.wallets.find((x) => x.id === d.toWalletId) : undefined;
     const ok = await confirmDialog(t("Simpan draf ini?", "Save this draft?"), d.kind === "transfer" ? `${t("Transfer", "Transfer")} ${formatMinor(d.amountMinor, w?.currency ?? "IDR")} · ${w?.name ?? "?"} → ${toW?.name ?? "?"}` : `${formatMinor(d.amountMinor, w?.currency ?? "IDR", d.kind === "income" ? "plus" : "minus")} · ${d.note}`, t("Simpan", "Save"));
     if (ok && d.kind === "transfer") {
-      const tx = w && toW ? buildTransfer(w, toW, d.amountMinor, c.rates, null, Date.now()) : null;
-      if (tx) { session.put(ENTITY.tx, { ...tx, note: d.note }); chat.push({ me: false, html: t("Tersimpan ✓", "Saved ✓") }); }
+      const categoryId = d.categoryId ?? rootCategories(c.ledger.categories, "transfer")[0]?.id ?? null;
+      const tx = w && toW && categoryId ? buildTransfer(w, toW, d.amountMinor, c.rates, null, Date.now(), { categoryId }) : null;
+      if (!categoryId) chat.push({ me: false, html: esc(P.NO_TRANSFER_CATEGORY()) });
+      else if (tx) { session.put(ENTITY.tx, { ...tx, note: d.note }); chat.push({ me: false, html: t("Tersimpan ✓", "Saved ✓") }); }
       else chat.push({ me: false, html: t("Kurs belum tersedia. Buat transfer dari menu Dompet dengan kurs manual.", "Rate unavailable. Make the transfer from Wallets with a manual rate.") });
     } else if (ok) {
       session.put(ENTITY.tx, { id: newId(), walletId: d.walletId, toWalletId: null, categoryId: d.categoryId, kind: d.kind, amountMinor: d.amountMinor, toAmountMinor: null, rate: null, note: d.note, occurredAt: Date.now(), recurringId: null, updatedAt: 0, deletedAt: null });

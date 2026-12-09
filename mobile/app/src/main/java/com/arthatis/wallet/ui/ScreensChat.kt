@@ -151,8 +151,9 @@ private fun Bubble(mine: Boolean, text: String, time: String = "") {
 @Composable
 private fun DraftCard(vm: AppViewModel, m: com.arthatis.wallet.ChatMessage, ledger: com.arthatis.wallet.data.Ledger) {
     val d = m.draft!!
-    val cat = ledger.category(d.categoryId)
     val transfer = d.kind == EntryKind.transfer
+    // A transfer draft has no category from the parser; it is saved under the first transfer category.
+    val cat = ledger.category(d.categoryId) ?: if (transfer) ledger.rootCategories(EntryKind.transfer).firstOrNull() else null
     var walletId by remember { mutableStateOf(d.walletId ?: ledger.liveWallets.firstOrNull { it.id != d.toWalletId }?.id) }
     var toId by remember { mutableStateOf(d.toWalletId ?: if (transfer) ledger.liveWallets.firstOrNull { it.id != walletId }?.id else null) }
     val rates by vm.rates.collectAsState()
@@ -173,7 +174,7 @@ private fun DraftCard(vm: AppViewModel, m: com.arthatis.wallet.ChatMessage, ledg
                 }
             }
             AppButton(tr("Simpan draf", "Save draft"), { vm.confirmDraft(d, walletId, toId) }, Modifier.fillMaxWidth(), size = BtnSize.S,
-                enabled = from != null && (!transfer || (to != null && to.id != from.id)))
+                enabled = from != null && cat != null && (!transfer || (to != null && to.id != from.id)))
         }
     }
 }

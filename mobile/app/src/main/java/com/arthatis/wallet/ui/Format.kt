@@ -114,6 +114,46 @@ private val defaultNamesEn = mapOf(
     "Rumah/Apartemen" to "House/Apartment",
     "Tarik Tunai" to "Cash withdrawal",
     "Top Up" to "Top up",
+    "Gaji" to "Salary",
+    "Gaji Pokok" to "Base salary",
+    "Tunjangan" to "Allowances",
+    "Lembur" to "Overtime",
+    "THR" to "Holiday bonus (THR)",
+    "Bonus" to "Bonus",
+    "Usaha & Freelance" to "Business & freelance",
+    "Penjualan" to "Sales",
+    "Jasa/Proyek" to "Services/Projects",
+    "Komisi" to "Commission",
+    "Hasil Hobi" to "Hobby income",
+    "Dividen" to "Dividends",
+    "Bunga/Bagi Hasil" to "Interest/Profit sharing",
+    "Keuntungan Jual" to "Capital gains",
+    "Sewa Properti" to "Property rent",
+    "Kenaikan Nilai" to "Value increase",
+    "Penurunan Nilai" to "Value decrease",
+    "Angpao" to "Red envelopes",
+    "Dari Orang Tua" to "From parents",
+    "Dari Pasangan" to "From partner",
+    "Uang Saku" to "Pocket money",
+    "Pengembalian Dana" to "Refunds",
+    "Refund" to "Refund",
+    "Cashback" to "Cashback",
+    "Reimburse" to "Reimbursement",
+    "Klaim Asuransi" to "Insurance claims",
+    "Beasiswa" to "Scholarships",
+    "Pinjaman Diterima" to "Loan received",
+    "Pelunasan Piutang" to "Receivable repaid",
+    "Penjualan Barang" to "Sale of goods",
+    "Uang Masuk" to "Money in",
+    "Antar Rekening" to "Between accounts",
+    "Pindah Dana" to "Move funds",
+    "Setor Tunai" to "Cash deposit",
+    "E-Wallet" to "E-wallet",
+    "Kartu Uang Elektronik" to "E-money card",
+    "Saldo Aplikasi" to "App balance",
+    "Beli Investasi" to "Buy investment",
+    "Cairkan Investasi" to "Cash out investment",
+    "Bayar Tagihan Kartu" to "Card bill payment",
 )
 
 
@@ -126,20 +166,32 @@ fun txTitle(tx: Tx, ledger: Ledger): String =
 /** The sub-category when one is set, otherwise the category. */
 fun txDisplayCategory(tx: Tx, ledger: Ledger): Category? = ledger.category(tx.subCategoryId) ?: ledger.category(tx.categoryId)
 
+/** A wallet's name for one-line labels: a sub-wallet reads `Binance › BTC`. */
+fun walletLabel(w: com.arthatis.wallet.core.Wallet?, ledger: Ledger): String =
+    if (w == null) "?" else ledger.wallet(w.parentId)?.let { "${it.name} › ${w.name}" } ?: w.name
+
 /** `Pemasukan · BCA · 20 Nov`. */
 @Composable
 fun txSupporting(tx: Tx, ledger: Ledger): String {
     val kindLabel = when (tx.kind) {
         EntryKind.income -> categoryName(txDisplayCategory(tx, ledger)).takeIf { tx.categoryId != null } ?: tr("Pemasukan", "Income")
         EntryKind.expense -> categoryName(txDisplayCategory(tx, ledger))
-        EntryKind.transfer -> "${ledger.wallet(tx.walletId)?.name ?: "?"} → ${ledger.wallet(tx.toWalletId)?.name ?: "?"}"
+        EntryKind.transfer -> "${walletLabel(ledger.wallet(tx.walletId), ledger)} → ${walletLabel(ledger.wallet(tx.toWalletId), ledger)}"
     }
     val fee = tx.feeMinor?.takeIf { it > 0 }?.let { f -> " · " + tr("fee ", "fee ") + formatMinor(f, ledger.wallet(tx.toWalletId)?.currency ?: "IDR") } ?: ""
-    return if (tx.kind == EntryKind.transfer) "$kindLabel$fee · ${shortDate(dayOf(tx.occurredAt))}"
-    else "$kindLabel · ${ledger.wallet(tx.walletId)?.name ?: "?"} · ${shortDate(dayOf(tx.occurredAt))}"
+    // Cross-currency transfer: what the destination got, in its own currency (net of the fee).
+    val toCur = ledger.wallet(tx.toWalletId)?.currency
+    val got = tx.toAmountMinor
+    val received = if (tx.kind == EntryKind.transfer && got != null && toCur != null && toCur != ledger.wallet(tx.walletId)?.currency)
+        " · " + tr("diterima ", "received ") + formatMinor(got, toCur) else ""
+    return if (tx.kind == EntryKind.transfer) "$kindLabel$received$fee · ${shortDate(dayOf(tx.occurredAt))}"
+    else "$kindLabel · ${walletLabel(ledger.wallet(tx.walletId), ledger)} · ${shortDate(dayOf(tx.occurredAt))}"
 }
 
-fun txAmount(tx: Tx, ledger: Ledger): String {
+/** In [walletId]'s own list, a transfer into it shows what it received, in its currency; elsewhere the amount sent. */
+fun txAmount(tx: Tx, ledger: Ledger, walletId: String? = null): String {
+    if (tx.kind == EntryKind.transfer && walletId != null && walletId == tx.toWalletId && walletId != tx.walletId)
+        return formatMinor(tx.toAmountMinor ?: tx.amountMinor, ledger.wallet(tx.toWalletId)?.currency ?: "IDR", txSign(tx.kind))
     val cur = ledger.wallet(tx.walletId)?.currency ?: "IDR"
     return formatMinor(tx.amountMinor, cur, txSign(tx.kind))
 }

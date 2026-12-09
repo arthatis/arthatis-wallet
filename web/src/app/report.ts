@@ -1,15 +1,20 @@
 // Financial report for a date range, printed to PDF by the browser (no library). Same numbers as the phone's report.
-import { Rates, balance, formatMinor, live, totalBalance, type Ledger, type Tx, type Wallet } from "./model";
+import { Rates, balance, canHaveSubs, formatMinor, live, subWallets, topWallets, totalBalance, walletPath, type Ledger, type Tx, type Wallet } from "./model";
 import { categoryLabel } from "./categories";
 import { esc, lang, t } from "./ui";
 
 export interface ReportCategory { categoryId: string | null; minor: number; count: number }
+/**
+ * One "by wallet" row. level 0 = a top-level wallet (an investment wallet with sub-wallets shows its whole family, transfers
+ * inside it left out); level 1 = under it: first its own balance ("not allocated"), then each sub-wallet.
+ */
+export interface ReportWallet { wallet: Wallet; opening: number; in: number; out: number; closing: number; level: 0 | 1; unallocated?: boolean }
 export interface ReportGroup { kind: Tx["kind"]; categoryId: string | null; total: number; txs: Tx[] }
 /** opening = net worth at `from` (opening balances + earlier transactions): never income. netWorth = at `until`. */
 export interface Report {
   from: number; until: number; currency: string; opening: number; netWorth: number; income: number; expense: number;
   expenses: ReportCategory[]; incomes: ReportCategory[];
-  wallets: { wallet: Wallet; opening: number; in: number; out: number; closing: number }[]; txs: Tx[]; groups: ReportGroup[];
+  wallets: ReportWallet[]; txs: Tx[]; groups: ReportGroup[];
 }
 
 /** Transactions with from <= occurredAt < until. Null when a rate needed for [currency] is missing. */
@@ -39,17 +44,34 @@ export function buildReport(l: Ledger, currency: string, rates: Rates, from: num
   const sorted = (m: Map<string | null, ReportCategory>) => [...m.values()].sort((a, b) => b.minor - a.minor);
   return {
     from, until, currency, opening, netWorth, income, expense, groups, expenses: sorted(byCat.expense), incomes: sorted(byCat.income),
-    wallets: wallets.map((w) => {
-      let inn = 0, out = 0;
-      for (const x of inRange) {
-        if (x.kind === "income" && x.walletId === w.id) inn += x.amountMinor;
-        else if (x.kind === "expense" && x.walletId === w.id) out += x.amountMinor;
-        else if (x.kind === "transfer") { if (x.walletId === w.id) out += x.amountMinor; if (x.toWalletId === w.id) inn += x.toAmountMinor ?? x.amountMinor; }
-      }
-      return { wallet: w, opening: balance(w, beforeStart), in: inn, out, closing: balance(w, upToEnd) };
+    wallets: topWallets(wallets).flatMap((w): ReportWallet[] => {
+      const subs = canHaveSubs(w) ? subWallets(w, wallets) : [];
+      if (!subs.length) return [{ ...walletFlow([w], inRange, beforeStart, upToEnd), level: 0 }];
+      return [
+        { ...walletFlow([w, ...subs], inRange, beforeStart, upToEnd), level: 0 },
+        { ...walletFlow([w], inRange, beforeStart, upToEnd), level: 1, unallocated: true },
+        ...subs.map((s) => ({ ...walletFlow([s], inRange, beforeStart, upToEnd), level: 1 as const })),
+      ];
     }),
     txs: newest,
   };
+}
+
+/** Opening, in, out and closing of a set of wallets (same currency): the first one's row. Transfers inside the set are left out. */
+function walletFlow(set: Wallet[], inRange: Tx[], beforeStart: Tx[], upToEnd: Tx[]) {
+  const ids = new Set(set.map((w) => w.id));
+  let inn = 0, out = 0;
+  for (const x of inRange) {
+    if (x.kind === "income" && ids.has(x.walletId)) inn += x.amountMinor;
+    else if (x.kind === "expense" && ids.has(x.walletId)) out += x.amountMinor;
+    else if (x.kind === "transfer") {
+      const from = ids.has(x.walletId), to = x.toWalletId !== null && ids.has(x.toWalletId);
+      if (from && to) continue;
+      if (from) out += x.amountMinor; if (to) inn += x.toAmountMinor ?? x.amountMinor;
+    }
+  }
+  const sum = (txs: Tx[]) => set.reduce((n, w) => n + balance(w, txs), 0);
+  return { wallet: set[0]!, opening: sum(beforeStart), in: inn, out, closing: sum(upToEnd) };
 }
 
 const day = (ms: number) => new Date(ms).toLocaleDateString(lang() === "en" ? "en-GB" : "id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -57,14 +79,14 @@ const day = (ms: number) => new Date(ms).toLocaleDateString(lang() === "en" ? "e
 /** Opens the report in a print window; the browser's "Save as PDF" makes the file. */
 export function printReport(r: Report, l: Ledger) {
   const cat = (id: string | null) => { const k = id ? l.categories.find((c) => c.id === id) : undefined; return k ? categoryLabel(k, lang() === "en") : t("Tanpa kategori", "Uncategorised"); };
-  const wName = (id: string | null) => (id && l.wallets.find((w) => w.id === id)?.name) || "?";
+  const wName = (id: string | null) => { const w = id ? l.wallets.find((x) => x.id === id) : undefined; return w ? walletPath(w, l.wallets) : "?"; };
   const f = (n: number, sign: "none" | "plus" | "minus" = "none") => esc(formatMinor(n, r.currency, sign));
   const catRows = (xs: ReportCategory[], total: number) => xs.length ? xs.map((c) => `<tr><td>${esc(cat(c.categoryId))} <span class="m">(${c.count})${total ? ` · ${((c.minor * 100) / total).toFixed(1)}%` : ""}</span></td><td class="r">${f(c.minor)}</td></tr>`).join("") : `<tr><td class="m">${t("Tidak ada data.", "No data.")}</td><td></td></tr>`;
   const kindName = (k: Tx["kind"]) => (k === "expense" ? t("Pengeluaran", "Expense") : k === "income" ? t("Pemasukan", "Income") : t("Transfer", "Transfer"));
   const txRow = (x: Tx) => {
     const w = l.wallets.find((y) => y.id === x.walletId); const toW = l.wallets.find((y) => y.id === x.toWalletId);
     const desc = x.kind === "transfer" ? `${x.note || "Transfer"} → ${wName(x.toWalletId)}${x.feeMinor ? ` (fee ${formatMinor(x.feeMinor, toW?.currency ?? r.currency)})` : ""}` : x.note || cat(x.subCategoryId || x.categoryId || null);
-    return `<tr><td>${day(x.occurredAt)}</td><td>${esc(desc)}</td><td>${esc(w?.name ?? "?")}</td><td class="r">${esc(formatMinor(x.amountMinor, w?.currency ?? r.currency, x.kind === "income" ? "plus" : x.kind === "expense" ? "minus" : "none"))}</td></tr>`;
+    return `<tr><td>${day(x.occurredAt)}</td><td>${esc(desc)}</td><td>${esc(wName(x.walletId))}</td><td class="r">${esc(formatMinor(x.amountMinor, w?.currency ?? r.currency, x.kind === "income" ? "plus" : x.kind === "expense" ? "minus" : "none"))}</td></tr>`;
   };
   // Grouped by category: a header row with count and subtotal (report currency), then that category's transactions.
   const txRows = r.groups.map((g) => `<tr class="g"><td colspan="3">${esc(cat(g.categoryId))} · ${kindName(g.kind)} (${g.txs.length})</td><td class="r">${f(g.total)}</td></tr>${g.txs.map(txRow).join("")}`).join("");
@@ -80,7 +102,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:3px 4px;text-align:left;
 <h2>${t("Pengeluaran per kategori", "Expenses by category")} (${r.currency})</h2><table>${catRows(r.expenses, r.expense)}</table>
 <h2>${t("Pemasukan per kategori", "Income by category")} (${r.currency})</h2><table>${catRows(r.incomes, 0)}</table>
 <h2>${t("Per dompet", "By wallet")}</h2><table><thead><tr><th>${t("Dompet", "Wallet")}</th><th class="r">${t("Awal", "Opening")}</th><th class="r">${t("Masuk", "In")}</th><th class="r">${t("Keluar", "Out")}</th><th class="r">${t("Saldo akhir", "Closing")}</th></tr></thead>
-${r.wallets.map((w) => `<tr><td>${esc(w.wallet.name)}</td><td class="r">${esc(formatMinor(w.opening, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.in, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.out, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.closing, w.wallet.currency))}</td></tr>`).join("")}</table>
+${r.wallets.map((w, i) => `<tr${w.level === 0 && r.wallets[i + 1]?.level === 1 ? ' class="b"' : ""}><td${w.level ? ' style="padding-left:18px"' : ""}>${esc(w.unallocated ? t("Belum dialokasikan", "Not allocated") : w.wallet.name)}</td><td class="r">${esc(formatMinor(w.opening, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.in, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.out, w.wallet.currency))}</td><td class="r">${esc(formatMinor(w.closing, w.wallet.currency))}</td></tr>`).join("")}</table>
 <h2>${t("Transaksi per kategori", "Transactions by category")} (${r.txs.length})</h2><table><thead><tr><th>${t("Tanggal", "Date")}</th><th>${t("Keterangan", "Description")}</th><th>${t("Dompet", "Wallet")}</th><th class="r">${t("Nominal", "Amount")}</th></tr></thead>${txRows || `<tr><td class="m" colspan="4">${t("Tidak ada data.", "No data.")}</td></tr>`}</table>
 <p class="m">${t("Nominal dalam mata uang masing-masing dompet kecuali disebut lain.", "Amounts are in each wallet's currency unless stated.")}</p></body></html>`;
   const w = window.open("", "_blank"); if (!w) return false;

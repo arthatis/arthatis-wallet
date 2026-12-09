@@ -21,8 +21,22 @@ class CategoryTreeTest {
     @Test fun roots() {
         val roots = defaultCategories.filter { it.parent == null }
         assertTrue(roots.any { it.key == "exp:tagihan" && it.kind == EntryKind.expense })
-        assertTrue(roots.any { it.key == "inc:tabungan" && it.kind == EntryKind.income })
+        assertTrue(roots.any { it.key == "inc:gaji" && it.kind == EntryKind.income })
         assertTrue(roots.any { it.key == "trf:tabungan" && it.kind == EntryKind.transfer })
+        // Expense 13: the user's 12 plus Investasi (value decrease, 9 Dec 2026).
+        assertEquals(listOf(13, 9, 8), EntryKind.entries.map { k -> roots.count { it.kind == k } })
+        assertTrue(defaultCategories.any { it.key == "exp:investasi/penurunan-nilai" && it.parent == "exp:investasi" })
+        assertTrue(defaultCategories.any { it.key == "inc:investasi/kenaikan-nilai" && it.parent == "inc:investasi" })
+        // Adding that root kept every other root's colour (they cycle as before; it has its own).
+        assertEquals("#3A646F", roots.first { it.key == "exp:lainnya" }.color)
+        assertEquals("#6750A4", roots.first { it.key == "inc:pengembalian-dana" }.color)
+        roots.forEach { assertTrue(it.icon in categoryIconKeys, "icon of ${it.key}") }
+        assertTrue(defaultCategories.filter { it.parent != null }.all { it.icon == null })
+    }
+
+    @Test fun retiredKeysAreNotDefaultsAnyMore() {
+        val keys = defaultCategories.map { it.key }.toSet()
+        assertTrue(retiredCategoryKeys.none { it in keys })
     }
 
     @Test fun subCategoryRoundTripsThroughCsv() {

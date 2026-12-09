@@ -10,8 +10,11 @@ import com.arthatis.wallet.core.Recurring
 import com.arthatis.wallet.core.Syncable
 import com.arthatis.wallet.core.Tx
 import com.arthatis.wallet.core.Wallet
-import com.arthatis.wallet.core.defaultCategories
-import com.arthatis.wallet.core.legacyCategoryKeys
+import com.arthatis.wallet.core.categoryDeletion
+import com.arthatis.wallet.core.defaultCategoryWrites
+import com.arthatis.wallet.core.usedCategoryIds
+import com.arthatis.wallet.core.walletInsertion
+import com.arthatis.wallet.core.walletPositionWrites
 import com.arthatis.wallet.core.ledgerJson
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -27,15 +30,22 @@ data class Ledger(
     val budgets: List<Budget> = emptyList(),
     val profile: Profile? = null,
 ) {
+    /** Every live wallet, sub-wallets included (pickers, chat, totals). Lists of wallets use [topWallets]. */
     val liveWallets get() = wallets.filter { it.deletedAt == null }.sortedBy { it.position }
+    /** Live wallets that are not sub-wallets, in the user's order. */
+    val topWallets get() = com.arthatis.wallet.core.topWallets(wallets)
+    /** Live sub-wallets of [w], in their order. */
+    fun subsOf(w: Wallet) = com.arthatis.wallet.core.subWallets(w, wallets)
+    /** What [w] shows: its own balance plus its sub-wallets'. */
+    fun totalOf(w: Wallet) = com.arthatis.wallet.core.walletTotal(w, wallets, txs)
     val liveTxs get() = txs.filter { it.deletedAt == null }.sortedByDescending { it.occurredAt }
     val liveCategories get() = categories.filter { it.deletedAt == null }.sortedBy { it.position }
     fun wallet(id: String?) = wallets.firstOrNull { it.id == id }
     fun category(id: String?) = categories.firstOrNull { it.id == id }
-    /** Visible top-level categories of one kind, in order. */
-    fun rootCategories(kind: EntryKind) = liveCategories.filter { it.parentId == null && it.kind == kind && !it.hidden }
-    /** Visible sub-categories of a parent. */
-    fun subCategories(parentId: String?) = if (parentId == null) emptyList() else liveCategories.filter { it.parentId == parentId && !it.hidden }
+    /** Live top-level categories of one kind, in order. */
+    fun rootCategories(kind: EntryKind) = liveCategories.filter { it.parentId == null && it.kind == kind }
+    /** Live sub-categories of a parent. */
+    fun subCategories(parentId: String?) = if (parentId == null) emptyList() else liveCategories.filter { it.parentId == parentId }
 }
 
 fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(20)
@@ -78,25 +88,46 @@ class Repository(private val dao: WalletDao, private val clock: () -> Long = Sys
     suspend fun deleteRecurring(x: Recurring) { saveRecurring(x.copy(deletedAt = now())) }
     suspend fun clearOverride(o: RateOverride) { saveOverride(o.copy(deletedAt = now())) }
 
-    /** Deleting a wallet also deletes the transactions that touch it. */
+    /**
+     * Deleting a wallet also deletes the transactions that touch it, and its sub-wallets with theirs.
+     * A sub-wallet instead hands its entries and opening balance to its parent (see [subWalletDeletion]).
+     */
     suspend fun deleteWallet(wallet: Wallet) {
         val ledger = snapshot()
-        ledger.txs.filter { it.deletedAt == null && (it.walletId == wallet.id || it.toWalletId == wallet.id) }.forEach { deleteTx(it) }
+        val parent = ledger.wallet(wallet.parentId)
+        if (parent != null) {
+            val d = com.arthatis.wallet.core.subWalletDeletion(wallet, parent, ledger.txs, now(), ledger.recurring)
+            d.moved.forEach { saveTx(it) }; d.dropped.forEach { saveTx(it) }; d.recurring.forEach { saveRecurring(it) }; saveWallet(d.parent); saveWallet(d.sub)
+            return
+        }
+        val ids = setOf(wallet.id) + ledger.subsOf(wallet).map { it.id }
+        ledger.txs.filter { it.deletedAt == null && (it.walletId in ids || it.toWalletId in ids) }.forEach { deleteTx(it) }
+        ledger.subsOf(wallet).forEach { saveWallet(it.copy(deletedAt = now())) }
         saveWallet(wallet.copy(deletedAt = now()))
     }
 
-    /** Default categories cannot be deleted, only hidden; ids are stable so devices never duplicate them. */
+    /** Adds missing defaults, drops unused retired ones and unhides the rest (see [defaultCategoryWrites]). */
     suspend fun ensureDefaults() {
-        val current = snapshot().categories
-        val have = current.mapNotNull { it.key }.toSet()
-        defaultCategories.forEachIndexed { index, d ->
-            if (d.key !in have) saveCategory(Category("cat_${d.key}", d.key, d.name, d.kind, d.color, false, index, 0, parentId = d.parent?.let { "cat_$it" }))
-        }
-        // 0.0.5 defaults are replaced by the new list: hide them so transactions that use them keep their category.
-        current.filter { it.key in legacyCategoryKeys && !it.hidden && it.deletedAt == null }.forEach { saveCategory(it.copy(hidden = true, updatedAt = now())) }
+        val l = snapshot()
+        defaultCategoryWrites(l.categories, usedCategoryIds(l.txs, l.recurring, l.budgets), now()).forEach { saveCategory(it) }
     }
 
-    suspend fun nextWalletPosition(): Int = (snapshot().wallets.maxOfOrNull { it.position } ?: -1) + 1
+    /** Deletes a category for good; what used it moves to [replacementId] (see [categoryDeletion]). */
+    suspend fun deleteCategory(id: String, replacementId: String?) {
+        val l = snapshot()
+        val d = categoryDeletion(id, replacementId, l.categories, l.txs, l.recurring, l.budgets, now())
+        d.txs.forEach { saveTx(it) }; d.recurring.forEach { saveRecurring(it) }; d.budgets.forEach { saveBudget(it) }; d.categories.forEach { saveCategory(it) }
+    }
+
+    /** Position for a new wallet: cards at the end, others just above the first card (the cards below shift down). */
+    suspend fun placeNewWallet(isCard: Boolean): Int {
+        val (at, shifted) = walletInsertion(snapshot().topWallets, isCard)
+        shifted.forEach { saveWallet(it) }
+        return at
+    }
+
+    /** Saves the wallet order the user arranged. */
+    suspend fun saveWalletOrder(ordered: List<Wallet>) { walletPositionWrites(ordered).forEach { saveWallet(it) } }
 
     /** Used after a restore or when connecting a server: push everything. */
     suspend fun markAllDirty() = dao.markAllDirty()

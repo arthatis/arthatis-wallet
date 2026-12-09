@@ -21,13 +21,20 @@ describe("chat fallback picks a category like the phone's parseChat", () => {
   });
 
   it("uses an income root by its name", () => {
-    const l = ledger([cat({ id: "cat_inc:hiburan", key: "inc:hiburan", name: "Hiburan", kind: "income" })]);
-    expect(parseDraft("hiburan 50k", l, "IDR")).toMatchObject({ kind: "income", categoryId: "cat_inc:hiburan" });
+    const l = ledger([cat({ id: "cat_inc:usaha-freelance", key: "inc:usaha-freelance", name: "Usaha & Freelance", kind: "income" })]);
+    expect(parseDraft("usaha & freelance 50k", l, "IDR")).toMatchObject({ kind: "income", categoryId: "cat_inc:usaha-freelance" });
   });
 
-  it("ignores hidden roots, sub-categories and transfer roots", () => {
-    const hidden = ledger([cat({ id: "u1", name: "Kursus Piano", hidden: true })]);
-    expect(parseDraft("kursus piano 300rb", hidden, "IDR")).toBeNull();
+  it("maps salary words to the Gaji income root, like the phone", () => {
+    const l = ledger([cat({ id: "cat_inc:gaji", key: "inc:gaji", name: "Gaji", kind: "income" })]);
+    expect(parseDraft("gaji 8jt", l, "IDR")).toMatchObject({ kind: "income", categoryId: "cat_inc:gaji" });
+  });
+
+  it("ignores deleted roots, sub-categories and transfer roots (no category is hidden any more)", () => {
+    const deleted = ledger([cat({ id: "u1", name: "Kursus Piano", deletedAt: 1 })]);
+    expect(parseDraft("kursus piano 300rb", deleted, "IDR")).toBeNull();
+    const old = ledger([cat({ id: "u2", name: "Kursus Piano", hidden: true })]);
+    expect(parseDraft("kursus piano 300rb", old, "IDR")).toMatchObject({ categoryId: "u2" });
     const sub = ledger([cat({ id: "root", name: "Makanan & Minuman" }), cat({ id: "kafe", name: "Kafe", parentId: "root" })]);
     expect(parseDraft("kafe 20k", sub, "IDR")).toBeNull();
     const transfer = ledger([cat({ id: "t1", key: "trf:tabungan", name: "Tabungan", kind: "transfer" })]);

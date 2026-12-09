@@ -390,11 +390,23 @@ fun AmountField(
 
 /** Icon grid + colour palette for a wallet; both optional (null colour = theme default). */
 @Composable
-fun WalletStyleFields(icon: String, onIcon: (String) -> Unit, color: String?, onColor: (String?) -> Unit) {
+fun WalletStyleFields(icon: String, onIcon: (String) -> Unit, color: String?, onColor: (String?) -> Unit) =
+    StyleFields(com.arthatis.wallet.core.walletIconKeys, ::iconFor, icon, onIcon, com.arthatis.wallet.core.walletColors, color, onColor, allowAuto = true)
+
+/** Icon grid + colour palette for a category (the same lists for defaults and the user's own). */
+@Composable
+fun CategoryStyleFields(icon: String, onIcon: (String) -> Unit, color: String, onColor: (String) -> Unit) =
+    StyleFields(com.arthatis.wallet.core.categoryIconKeys, ::categoryIconOf, icon, onIcon, com.arthatis.wallet.core.categoryColors, color, { it?.let(onColor) }, allowAuto = false)
+
+@Composable
+private fun StyleFields(
+    iconKeys: List<String>, iconOf: (String) -> androidx.compose.ui.graphics.vector.ImageVector, icon: String, onIcon: (String) -> Unit,
+    colors: List<String>, color: String?, onColor: (String?) -> Unit, allowAuto: Boolean,
+) {
     val tint = color?.let { hexColor(it) }
     FieldLabel(tr("Ikon", "Icon"))
     ChipRow {
-        com.arthatis.wallet.core.walletIconKeys.forEach { key ->
+        iconKeys.forEach { key ->
             val selected = icon == key
             Box(
                 Modifier.size(48.dp).clip(RoundedCornerShape(Radius.medium))
@@ -402,18 +414,18 @@ fun WalletStyleFields(icon: String, onIcon: (String) -> Unit, color: String?, on
                     .border(if (selected) 2.dp else 1.dp, if (selected) (tint ?: MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.medium))
                     .clickable { onIcon(key) },
                 contentAlignment = Alignment.Center,
-            ) { androidx.compose.material3.Icon(iconFor(key), key, tint = if (selected && tint != null) glyphOn(tint) else tint ?: MaterialTheme.colorScheme.onSecondaryContainer) }
+            ) { androidx.compose.material3.Icon(iconOf(key), key, tint = if (selected && tint != null) glyphOn(tint) else tint ?: MaterialTheme.colorScheme.onSecondaryContainer) }
         }
     }
     FieldLabel(tr("Warna", "Colour"))
     ChipRow {
-        Box(
+        if (allowAuto) Box(
             Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer)
                 .border(if (color == null) 3.dp else 1.dp, if (color == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
                 .clickable { onColor(null) },
             contentAlignment = Alignment.Center,
         ) { Text("A", color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelLarge) }
-        com.arthatis.wallet.core.walletColors.forEach { hex ->
+        colors.forEach { hex ->
             val c = hexColor(hex) ?: return@forEach
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(c)

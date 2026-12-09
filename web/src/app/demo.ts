@@ -12,7 +12,7 @@ export const DEMO: boolean = typeof __DEMO__ !== "undefined" && __DEMO__ === tru
 const DAY = 86_400_000;
 
 /** Actions that only look around: navigation, filters, opening a shared wallet, theme and language. */
-const ALLOWED = new Set(["go", "filter", "open-group", "back-groups", "reload-groups", "cat-toggle", "theme", "lang"]);
+const ALLOWED = new Set(["go", "filter", "open-group", "back-groups", "open-wallet", "back-wallets", "reload-groups", "cat-toggle", "cat-tab", "theme", "lang"]);
 
 export const demoLocked = () => toast(t("Mode demo: hanya lihat. Unduh aplikasinya untuk mencoba semuanya.", "Demo mode: view only. Get the app to try everything."));
 

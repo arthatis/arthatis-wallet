@@ -105,9 +105,15 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
     val rates by vm.rates.collectAsState()
     var toWalletId by remember { mutableStateOf<String?>(existing?.toWalletId) }
     var rateText by remember { mutableStateOf("") }
-    var byAmount by remember { mutableStateOf(false) }
-    var receivedText by remember { mutableStateOf("") }
-    var feeText by remember { mutableStateOf("") }
+    // Editing a saved transfer: start from what was saved (a cross-currency one as "amount received", which is exact),
+    // so saving again does not re-price it with today's API rate.
+    val savedTransfer = existing?.takeIf { it.kind == EntryKind.transfer }
+    val savedToCurrency = savedTransfer?.let { ledger.wallet(it.toWalletId)?.currency }
+    val savedCrossCurrency = savedTransfer != null && savedToCurrency != null && savedToCurrency != ledger.wallet(savedTransfer.walletId)?.currency
+    fun plainMinor(minor: Long, cur: String) = com.arthatis.wallet.core.toMajor(minor, cur).stripTrailingZeros().toPlainString()
+    var byAmount by remember { mutableStateOf(savedCrossCurrency && savedTransfer?.toAmountMinor != null) }
+    var receivedText by remember { mutableStateOf(if (savedCrossCurrency) savedTransfer?.toAmountMinor?.let { plainMinor(it + (savedTransfer.feeMinor ?: 0), savedToCurrency!!) } ?: "" else "") }
+    var feeText by remember { mutableStateOf(savedTransfer?.feeMinor?.takeIf { it > 0 }?.let { plainMinor(it, savedToCurrency ?: "IDR") } ?: "") }
     var transferFailed by remember { mutableStateOf(false) }
     var expr by remember { mutableStateOf(existing?.let { com.arthatis.wallet.core.toMajor(it.amountMinor, ledger.wallet(it.walletId)?.currency ?: "IDR").toPlainString() } ?: "") }
     var categoryId by remember { mutableStateOf(existing?.categoryId) }
@@ -237,14 +243,18 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Text(tr("Ingatkan H-1", "Remind the day before"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface); AppSwitch(remind, { remind = it }) }
                 }
             }
-            val categoryOk = categoryId != null || kind == EntryKind.transfer
+            // Every entry needs a category: expense, income and transfer alike.
+            val categoryOk = categoryId != null
             AppButton(tr("Simpan transaksi", "Save transaction"), {
                 val w = wallet ?: return@AppButton
                 val amount = minor ?: return@AppButton
                 if (kind == EntryKind.transfer) {
                     val dest = to ?: return@AppButton
                     scope.launch {
-                        val ok = vm.transfer(w, dest, amount, if (byAmount) null else manual, note.trim(), receivedInput, fee, categoryId, subCategoryId)
+                        // An edit replaces the saved transfer (same id; its time kept unless the day changed) instead of adding a second one.
+                        val at = savedTransfer?.occurredAt?.takeIf { epochMillis(dayOf(it)) == date } ?: if (savedTransfer != null) date else System.currentTimeMillis()
+                        val ok = vm.transfer(w, dest, amount, if (byAmount) null else manual, note.trim(), receivedInput, fee, categoryId, subCategoryId,
+                            id = savedTransfer?.id ?: newId(), occurredAt = at)
                         if (ok) { vm.back(); vm.say(transferSavedMsg) } else transferFailed = true
                     }
                     return@AppButton
@@ -274,14 +284,18 @@ fun AddTxScreen(vm: AppViewModel, route: Route.AddTx) {
 
 /** M17 (add) and edit. When editing, type and currency stay fixed; name, icon, colour and opening balance can change. */
 @Composable
-fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
+fun AddWalletScreen(vm: AppViewModel, editId: String? = null, parentId: String? = null) {
     val ledger by vm.ledger.collectAsState()
     val existing = editId?.let { ledger.wallet(it) }
+    // Sub-wallet mode: a new one under [parentId], or editing one. Its type and currency are the parent's.
+    val parent = ledger.wallet(parentId ?: existing?.parentId)
+    val sub = parent != null
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var kind by remember { mutableStateOf(existing?.kind?.let { if (it == WalletKind.investasi || it == WalletKind.kartu) it else WalletKind.biasa } ?: WalletKind.biasa) }
     var icon by remember { mutableStateOf(existing?.let { it.icon ?: legacyIcon(it.kind) } ?: "wallet") }
     var color by remember { mutableStateOf(existing?.color) }
-    var currency by remember { mutableStateOf(existing?.currency ?: ledger.profile?.primaryCurrency ?: "IDR") }
+    var currency by remember { mutableStateOf(existing?.currency ?: parent?.currency ?: ledger.profile?.primaryCurrency ?: "IDR") }
+    if (sub && existing == null) LaunchedEffect(Unit) { kind = WalletKind.investasi; if (icon == "wallet") icon = "trending" }
     var confirmDelete by remember { mutableStateOf(false) }
     fun plain(minor: Long, cur: String) = com.arthatis.wallet.core.toMajor(minor, cur).stripTrailingZeros().toPlainString()
     // A card's opening value is the bill it already had (a debt, stored negative); it is entered as a positive amount.
@@ -289,8 +303,25 @@ fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
     var limit by remember { mutableStateOf(existing?.creditLimitMinor?.let { plain(it, existing.currency) } ?: "") }
     var dueDay by remember { mutableStateOf(existing?.dueDay?.toString() ?: "") }
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (existing == null) tr("Tambah dompet", "Add wallet") else tr("Ubah dompet", "Edit wallet"), onBack = { vm.back() })
+        TopBar(when {
+            sub && existing == null -> tr("Tambah sub-dompet", "Add sub-wallet")
+            sub -> tr("Ubah sub-dompet", "Edit sub-wallet")
+            existing == null -> tr("Tambah dompet", "Add wallet")
+            else -> tr("Ubah dompet", "Edit wallet")
+        }, onBack = { vm.back() })
         Page {
+            if (sub) {
+                AppTextField(name, { name = it }, tr("Nama sub-dompet", "Sub-wallet name"), supporting = tr("Contoh: BTC, ETH, Saham, Reksa dana.", "Example: BTC, ETH, Stocks, Mutual fund."))
+                Hint(tr("Bagian dari ${parent!!.name} (${parent.currency}). Saldonya ikut dihitung di saldo ${parent.name}.", "Part of ${parent!!.name} (${parent.currency}). Its balance counts toward ${parent.name}'s."))
+                WalletStyleFields(icon, { icon = it }, color, { color = it })
+                AmountField(opening, { opening = it }, currency, tr("Nilai awal (opsional)", "Starting value (optional)"), supporting = tr("Nilai yang sudah ada sebelum mulai mencatat. Bukan pemasukan.", "Value already there before you started tracking. Not income."))
+                AppButton(if (existing == null) tr("Simpan sub-dompet", "Save sub-wallet") else tr("Simpan perubahan", "Save changes"), {
+                    val minor = evaluateExpression(opening)?.let { runCatching { toMinor(it, currency) }.getOrNull() } ?: 0L
+                    if (existing == null) vm.saveSubWallet(parent, name.trim(), minor, icon, color)
+                    else vm.updateWallet(existing.copy(name = name.trim(), icon = icon, color = color, openingMinor = minor))
+                    vm.back()
+                }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+            } else {
             AppTextField(name, { name = it }, tr("Nama dompet", "Wallet name"), supporting = tr("Contoh: Wise, Jenius, Celengan.", "Example: Wise, Jenius, Piggy bank."))
             FieldLabel(tr("Tipe", "Type"))
             ChipRow { listOf(WalletKind.biasa, WalletKind.investasi, WalletKind.kartu).forEach { k -> AppChip(walletKindLabel(k), kind == k, { if (existing == null) { kind = k; if (icon == "wallet" || icon == "trending" || icon == "card") icon = legacyIcon(k) } }, enabled = existing == null) } }
@@ -317,6 +348,7 @@ fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
                 else vm.updateWallet(existing.copy(name = name.trim(), icon = icon, color = color, openingMinor = minor, creditLimitMinor = limitMinor, dueDay = due))
                 vm.back()
             }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && dueOk)
+            }
             if (existing != null) {
                 androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
                 androidx.compose.material3.OutlinedButton(
@@ -326,16 +358,23 @@ fun AddWalletScreen(vm: AppViewModel, editId: String? = null) {
                 ) {
                     androidx.compose.material3.Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp))
                     androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                    Text(tr("Hapus dompet", "Delete wallet"))
+                    Text(if (sub) tr("Hapus sub-dompet", "Delete sub-wallet") else tr("Hapus dompet", "Delete wallet"))
                 }
             }
         }
     }
     if (existing != null && confirmDelete) {
-        val count = ledger.liveTxs.count { it.walletId == existing.id || it.toWalletId == existing.id }
+        val subs = ledger.subsOf(existing)
+        val ids = setOf(existing.id) + subs.map { it.id }
+        val count = ledger.liveTxs.count { it.walletId in ids || it.toWalletId in ids }
         ConfirmDialog(
             tr("Hapus ${existing.name}?", "Delete ${existing.name}?"),
-            tr("Dompet dan $count transaksinya dihapus dari perangkat ini dan perangkat tersinkron.", "The wallet and its $count transactions are removed from this device and synced devices."),
+            when {
+                // A sub-wallet hands everything to its parent, so the parent's total stays the same.
+                sub -> tr("$count transaksi dan nilai awalnya pindah ke ${parent!!.name} (Belum dialokasikan). Saldo ${parent.name} tidak berubah.", "Its $count transactions and starting value move to ${parent!!.name} (Not allocated). ${parent.name}'s balance stays the same.")
+                subs.isNotEmpty() -> tr("Dompet, ${subs.size} sub-dompet, dan $count transaksinya dihapus dari perangkat ini dan perangkat tersinkron.", "The wallet, its ${subs.size} sub-wallets and $count transactions are removed from this device and synced devices.")
+                else -> tr("Dompet dan $count transaksinya dihapus dari perangkat ini dan perangkat tersinkron.", "The wallet and its $count transactions are removed from this device and synced devices.")
+            },
             tr("Hapus", "Delete"), { confirmDelete = false },
         ) { confirmDelete = false; vm.deleteWallet(existing); vm.back() }
     }

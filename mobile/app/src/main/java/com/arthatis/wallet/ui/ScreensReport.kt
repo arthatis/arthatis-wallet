@@ -95,7 +95,7 @@ fun ReportScreen(vm: AppViewModel) {
         page = tr("Halaman", "Page"),
         footer = tr("Dibuat di perangkat. Nominal dalam mata uang masing-masing dompet kecuali disebut lain.", "Made on the device. Amounts are in each wallet's currency unless stated."),
         categoryName = { id -> id?.let { catNames[it] } ?: uncategorised },
-        walletName = { id -> id?.let { ledger.wallet(it)?.name } ?: "?" },
+        walletName = { id -> id?.let { ledger.wallet(it) }?.let { w -> ledger.wallet(w.parentId)?.let { "${it.name} › ${w.name}" } ?: w.name } ?: "?" },
         date = { millis -> fmt.format(dayOf(millis)) },
     )
 
@@ -195,7 +195,7 @@ private fun writeReportPdf(r: Report, t: ReportText, ledger: com.arthatis.wallet
     page.canvas.drawText(t.walletHead[0], wx[0], y, bold); (1..4).forEach { right(t.walletHead[it], wx[it], bold) }; y += 15f
     r.wallets.forEach { w ->
         ensure(16f)
-        page.canvas.drawText(fit(w.wallet.name, body, 110f), wx[0], y, body)
+        page.canvas.drawText(fit(if (w.wallet.parentId != null) "  › ${w.wallet.name}" else w.wallet.name, body, 110f), wx[0], y, body)
         right(formatMinor(w.openingMinor, w.wallet.currency), wx[1], body)
         right(formatMinor(w.inMinor, w.wallet.currency), wx[2], body)
         right(formatMinor(w.outMinor, w.wallet.currency), wx[3], body)

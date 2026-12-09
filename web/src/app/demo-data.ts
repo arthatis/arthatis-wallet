@@ -9,26 +9,34 @@ const DAY = 86_400_000;
 
 export const DEMO_NAME = "Wulan Pratiwi";
 
-/** Target balances (rupiah) after all transactions; the opening balance is derived from them. Net worth = Rp14.125.000. */
-const WALLETS: { id: string; name: string; kind: Wallet["kind"]; icon: string; color: string; target: number; creditLimit?: number; dueDay?: number }[] = [
+/**
+ * Target balances (rupiah) after all transactions; the opening balance is derived from them. Net worth = Rp14.125.000.
+ * `parent` = sub-wallet of that investment wallet: Reksa Dana's Rp7.500.000 = Saham + Obligasi + Pasar Uang + Rp700.000 not allocated.
+ */
+const WALLETS: { id: string; name: string; kind: Wallet["kind"]; icon: string; color: string; target: number; creditLimit?: number; dueDay?: number; parent?: string }[] = [
   { id: "demo-bca", name: "BCA", kind: "biasa", icon: "bank", color: "#1E88E5", target: 6_240_000 },
   { id: "demo-tunai", name: "Tunai", kind: "biasa", icon: "cash", color: "#2E7D32", target: 1_180_000 },
   { id: "demo-gopay", name: "GoPay", kind: "biasa", icon: "phone", color: "#00897B", target: 455_000 },
-  { id: "demo-reksa", name: "Reksa Dana", kind: "investasi", icon: "trending", color: "#8E24AA", target: 7_500_000 },
+  { id: "demo-reksa", name: "Reksa Dana", kind: "investasi", icon: "trending", color: "#8E24AA", target: 700_000 },
+  { id: "demo-reksa-saham", name: "Saham", kind: "investasi", icon: "trending", color: "#3949AB", target: 4_200_000, parent: "demo-reksa" },
+  { id: "demo-reksa-obligasi", name: "Obligasi", kind: "investasi", icon: "savings", color: "#00897B", target: 2_000_000, parent: "demo-reksa" },
+  { id: "demo-reksa-pasar-uang", name: "Pasar Uang", kind: "investasi", icon: "coin", color: "#FB8C00", target: 600_000, parent: "demo-reksa" },
   { id: "demo-kartu", name: "Kartu Kredit", kind: "kartu", icon: "card", color: "#E53935", target: -1_250_000, creditLimit: 10_000_000, dueDay: 17 },
 ];
 
 type Line = { day: number; kind: EntryKind; wallet: string; to?: string; cat: string; note: string; amount: number; vary?: boolean };
 /** One month of a believable salaried life. `cat` is a default category key (root or `root/sub`). */
 const MONTH: Line[] = [
-  { day: 1, kind: "income", wallet: "demo-bca", cat: "inc:lainnya", note: "Gaji {month}", amount: 8_500_000 },
+  { day: 1, kind: "income", wallet: "demo-bca", cat: "inc:gaji/gaji-pokok", note: "Gaji {month}", amount: 8_500_000 },
   { day: 1, kind: "expense", wallet: "demo-bca", cat: "exp:tagihan/listrik", note: "Listrik PLN", amount: 410_000, vary: true },
-  { day: 2, kind: "transfer", wallet: "demo-bca", to: "demo-reksa", cat: "trf:tabungan/investasi", note: "Nabung reksa dana", amount: 1_000_000 },
-  { day: 2, kind: "transfer", wallet: "demo-bca", to: "demo-tunai", cat: "trf:lainnya/tarik-tunai", note: "Tarik tunai ATM", amount: 800_000 },
+  { day: 2, kind: "transfer", wallet: "demo-bca", to: "demo-reksa", cat: "trf:investasi/beli-investasi", note: "Nabung reksa dana", amount: 1_000_000 },
+  { day: 2, kind: "transfer", wallet: "demo-bca", to: "demo-tunai", cat: "trf:antar-rekening/tarik-tunai", note: "Tarik tunai ATM", amount: 800_000 },
   { day: 2, kind: "expense", wallet: "demo-tunai", cat: "exp:makanan-minuman/restoran", note: "Bakso Pak Kumis", amount: 25_000 },
   { day: 2, kind: "expense", wallet: "demo-bca", cat: "exp:transportasi/bensin", note: "Shell Cikini", amount: 186_000, vary: true },
-  { day: 3, kind: "transfer", wallet: "demo-bca", to: "demo-gopay", cat: "trf:lainnya/top-up", note: "Top up GoPay", amount: 250_000 },
-  { day: 3, kind: "income", wallet: "demo-gopay", cat: "inc:lainnya", note: "Cashback GoPay", amount: 79_500 },
+  { day: 3, kind: "transfer", wallet: "demo-reksa", to: "demo-reksa-saham", cat: "trf:investasi/beli-investasi", note: "Alokasi ke saham", amount: 600_000 },
+  { day: 3, kind: "transfer", wallet: "demo-reksa", to: "demo-reksa-obligasi", cat: "trf:investasi/beli-investasi", note: "Alokasi ke obligasi", amount: 300_000 },
+  { day: 3, kind: "transfer", wallet: "demo-bca", to: "demo-gopay", cat: "trf:top-up/e-wallet", note: "Top up GoPay", amount: 250_000 },
+  { day: 3, kind: "income", wallet: "demo-gopay", cat: "inc:pengembalian-dana/cashback", note: "Cashback GoPay", amount: 79_500 },
   { day: 3, kind: "expense", wallet: "demo-gopay", cat: "exp:makanan-minuman/kafe", note: "Kopi susu gula aren", amount: 32_000 },
   { day: 4, kind: "expense", wallet: "demo-kartu", cat: "exp:belanja/belanja-bulanan", note: "Belanja Tokopedia", amount: 259_000, vary: true },
   { day: 5, kind: "expense", wallet: "demo-bca", cat: "exp:tagihan/internet", note: "Internet rumah", amount: 350_000 },
@@ -44,7 +52,7 @@ const MONTH: Line[] = [
   { day: 15, kind: "expense", wallet: "demo-kartu", cat: "exp:belanja/fashion", note: "Kemeja kerja", amount: 399_000, vary: true },
   { day: 16, kind: "expense", wallet: "demo-bca", cat: "exp:kesehatan/gym-fitness", note: "Gym bulanan", amount: 250_000 },
   { day: 17, kind: "expense", wallet: "demo-bca", cat: "exp:keluarga/kebutuhan-orang-tua", note: "Kirim ke orang tua", amount: 1_000_000 },
-  { day: 17, kind: "transfer", wallet: "demo-bca", to: "demo-kartu", cat: "trf:tagihan/kartu-kredit", note: "Bayar tagihan kartu", amount: 900_000 },
+  { day: 17, kind: "transfer", wallet: "demo-bca", to: "demo-kartu", cat: "trf:kartu-kredit/bayar-tagihan-kartu", note: "Bayar tagihan kartu", amount: 900_000 },
   { day: 18, kind: "expense", wallet: "demo-bca", cat: "exp:tagihan/sewa", note: "Sewa kos", amount: 1_500_000 },
   { day: 20, kind: "expense", wallet: "demo-gopay", cat: "exp:hiburan/film-musik", note: "Nonton bioskop", amount: 100_000 },
   { day: 21, kind: "expense", wallet: "demo-gopay", cat: "exp:tagihan/pulsa-data", note: "Paket data", amount: 100_000 },
@@ -52,6 +60,8 @@ const MONTH: Line[] = [
   { day: 25, kind: "expense", wallet: "demo-tunai", cat: "exp:transportasi/bensin", note: "Bensin motor", amount: 150_000 },
   { day: 26, kind: "expense", wallet: "demo-tunai", cat: "exp:transportasi/biaya-parkir", note: "Parkir mal", amount: 20_000 },
   { day: 27, kind: "expense", wallet: "demo-tunai", cat: "exp:kesehatan/obat", note: "Apotek", amount: 64_000 },
+  // "Perbarui nilai" on a sub-wallet: the gain is income in Investasi → Kenaikan Nilai (same as the app's revaluation()).
+  { day: 28, kind: "income", wallet: "demo-reksa-saham", cat: "inc:investasi/kenaikan-nilai", note: "Penyesuaian nilai", amount: 50_000 },
 ];
 
 const MONTHS_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
@@ -64,7 +74,7 @@ const catId = (key: string) => {
 
 export interface DemoLedger { profile: Profile; wallets: Wallet[]; categories: Category[]; txs: Tx[]; recurring: Recurring[]; budgets: Budget[] }
 
-/** The demo vault: 5 wallets, default categories, six months of transactions, budgets and recurring entries. */
+/** The demo vault: 5 wallets (Reksa Dana with 3 sub-wallets), default categories, six months of transactions, budgets and recurring entries. */
 export function demoLedger(now = Date.now()): DemoLedger {
   const today = new Date(now);
   const y = today.getUTCFullYear(), m = today.getUTCMonth(), todayDay = today.getUTCDate();
@@ -92,9 +102,10 @@ export function demoLedger(now = Date.now()): DemoLedger {
     if (x.kind === "transfer") return n - (x.walletId === id ? x.amountMinor : 0) + (x.toWalletId === id ? x.toAmountMinor ?? 0 : 0);
     return n;
   }, 0);
-  const wallets: Wallet[] = WALLETS.map((w, position) => ({
-    id: w.id, name: w.name, kind: w.kind, currency: "IDR", openingMinor: w.target * RP - net(w.id), position, icon: w.icon, color: w.color,
-    creditLimitMinor: w.creditLimit ? w.creditLimit * RP : null, dueDay: w.dueDay ?? null, updatedAt: 0, deletedAt: null,
+  // Position: the order among top-level wallets, or among the parent's sub-wallets.
+  const wallets: Wallet[] = WALLETS.map((w) => ({
+    id: w.id, name: w.name, kind: w.kind, currency: "IDR", openingMinor: w.target * RP - net(w.id), position: WALLETS.filter((x) => x.parent === w.parent).indexOf(w), icon: w.icon, color: w.color,
+    creditLimitMinor: w.creditLimit ? w.creditLimit * RP : null, dueDay: w.dueDay ?? null, updatedAt: 0, deletedAt: null, parentId: w.parent ?? null,
   }));
   const recurring: Recurring[] = [
     ["Sewa kos", "demo-bca", "exp:tagihan", 1_500_000, 18], ["Cicilan motor", "demo-bca", "exp:cicilan", 850_000, 10], ["Langganan streaming", "demo-kartu", "exp:hiburan", 186_000, 8],
@@ -104,7 +115,7 @@ export function demoLedger(now = Date.now()): DemoLedger {
   }));
   return {
     profile: { id: "profile", name: DEMO_NAME, primaryCurrency: "IDR", photo: null, updatedAt: 0, deletedAt: null },
-    wallets, categories: categoryWrites([], 0), txs, recurring,
+    wallets, categories: categoryWrites([], new Set(), 0), txs, recurring,
     budgets: BUDGETS.map(([cat, amount]) => ({ id: `demo-budget-${cat}`, categoryId: catId(cat), monthlyMinor: amount * RP, updatedAt: 0, deletedAt: null })),
   };
 }

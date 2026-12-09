@@ -118,6 +118,12 @@ class ChatTest {
         assertNull(parseChat("transfer 50k dari BCA ke bca", "IDR", wallets, cats))
         assertNull(parseChat("sesuatu 25k", "IDR", wallets, cats))
     }
+
+    @Test fun parsesSalaryAsIncome() {
+        val d = assertNotNull(parseChat("gaji 8jt masuk BCA", "IDR", wallets, cats))
+        assertEquals(EntryKind.income, d.kind)
+        assertEquals("inc:gaji", d.categoryId)
+    }
 }
 
 class ReceiptTest {
@@ -234,7 +240,6 @@ class MoneyTest {
         val card = Wallet("k", "Kartu", WalletKind.kartu, "IDR", -rp(300_000), updatedAt = 1)
         assertEquals(rp(5_700_000), totalBalance(listOf(cash, inv, card), emptyList(), "IDR", Rates()))
         assertEquals(rp(1_000_000), cashTotal(listOf(cash, inv, card), emptyList(), "IDR", Rates()))
-        assertEquals(listOf("i", "c", "k"), walletsByBalance(listOf(cash, inv, card), emptyList(), "IDR", Rates()).map { it.id })
     }
 
     @Test fun reportForRange() {
@@ -317,10 +322,12 @@ class Round2Test {
         assertNull(buildTransfer("x", bca, other, rp(1_000), Rates(), null, 0, 0, feeMinor = rp(2_000)))
     }
 
-    @Test fun cardsNeverRankAsTopAssets() {
-        val cash = Wallet("c", "Tunai", WalletKind.biasa, "IDR", rp(10_000), updatedAt = 1)
-        val card = Wallet("k", "Kartu", WalletKind.kartu, "IDR", rp(50_000_000), updatedAt = 1, creditLimitMinor = rp(50_000_000))
-        assertEquals(listOf("c", "k"), walletsByBalance(listOf(card, cash), emptyList(), "IDR", Rates()).map { it.id })
+    @Test fun homeFollowsManualOrderWithoutCards() {
+        val card = Wallet("k", "Kartu", WalletKind.kartu, "IDR", 0, position = 0, updatedAt = 1)
+        val small = Wallet("s", "Tunai", WalletKind.biasa, "IDR", rp(10_000), position = 1, updatedAt = 1)
+        val inv = Wallet("i", "Saham", WalletKind.investasi, "IDR", rp(9_000_000), position = 3, updatedAt = 1)
+        val big = Wallet("b", "BCA", WalletKind.biasa, "IDR", rp(5_000_000), position = 2, updatedAt = 1)
+        assertEquals(listOf("s", "b"), homeWallets(listOf(inv, big, card, small), 2).map { it.id })
     }
 
     @Test fun cardReminderOnH3AndDueDay() {

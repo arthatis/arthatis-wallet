@@ -62,9 +62,14 @@ fun planMerge(incoming: ArchiveData, local: ArchiveData): MergePlan {
     return MergePlan(w, c, t, r, o, profile, sw + sc + st + sr + so)
 }
 
+/** Separates parent and sub-wallet in a CSV wallet name: `Binance / BTC`. */
+private const val SUB_SEP = " / "
+
 /** One line per live transaction, for spreadsheets. */
 fun toCsv(data: ArchiveData): String {
     val wallets = data.wallets.associateBy { it.id }
+    // A sub-wallet is written as "Parent / Sub" (csvToArchive reads it back under that parent).
+    fun name(w: Wallet?) = w?.let { s -> wallets[s.parentId]?.let { "${it.name}$SUB_SEP${s.name}" } ?: s.name } ?: ""
     val cats = data.categories.associateBy { it.id }
     fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
     val sb = StringBuilder("date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory\n")
@@ -72,10 +77,10 @@ fun toCsv(data: ArchiveData): String {
         val w = wallets[t.walletId]
         val cur = w?.currency ?: ""
         sb.append(dayOf(t.occurredAt)).append(',')
-            .append(q(w?.name ?: "")).append(',').append(t.kind.name).append(',')
+            .append(q(name(w))).append(',').append(t.kind.name).append(',')
             .append(q(cats[t.categoryId]?.name ?: "")).append(',')
             .append(toMajor(t.amountMinor, cur.ifBlank { "IDR" }).stripTrailingZeros().toPlainString()).append(',').append(cur).append(',')
-            .append(q(t.toWalletId?.let { wallets[it]?.name } ?: "")).append(',')
+            .append(q(t.toWalletId?.let { name(wallets[it]) } ?: "")).append(',')
             .append(t.toAmountMinor?.let { toMajor(it, wallets[t.toWalletId]?.currency ?: "IDR").stripTrailingZeros().toPlainString() } ?: "").append(',')
             .append(q(t.note)).append(',')
             .append(q(t.subCategoryId?.let { cats[it]?.name } ?: "")).append('\n')
@@ -113,7 +118,13 @@ fun csvToArchive(csv: String, now: Long): ArchiveData? {
     val header = rows.firstOrNull()?.trim()
     if (header != "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note" && header != "date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory") return null
     val wallets = linkedMapOf<String, Wallet>(); val cats = linkedMapOf<String, Category>(); val txs = mutableListOf<Tx>()
-    fun wallet(name: String, currency: String) = wallets.getOrPut(name) { Wallet(stableId("w", name, currency), name, WalletKind.biasa, currency, 0, wallets.size, now) }
+    fun wallet(name: String, currency: String): Wallet {
+        val parentName = name.substringBefore(SUB_SEP, "").takeIf { it.isNotBlank() }
+        if (parentName == null) return wallets.getOrPut(name) { Wallet(stableId("w", name, currency), name, WalletKind.biasa, currency, 0, wallets.size, now) }
+        // "Parent / Sub": the parent becomes an investment wallet holding this sub-wallet.
+        val parent = wallet(parentName, currency).let { p -> p.copy(kind = WalletKind.investasi).also { wallets[parentName] = it } }
+        return wallets.getOrPut(name) { Wallet(stableId("w", name, currency), name.substringAfter(SUB_SEP), WalletKind.investasi, parent.currency, 0, wallets.count { it.value.parentId == parent.id }, now, parentId = parent.id) }
+    }
     fun category(name: String, kind: EntryKind, parent: Category? = null) = cats.getOrPut(if (parent == null) name else "${parent.name}/$name") {
         val d = defaultCategories.firstOrNull { it.parent == null && it.kind == kind && it.name.equals(name, true) }
         if (parent != null) Category(stableId("c", parent.id, name), null, name, kind, parent.color, false, 100 + cats.size, now, parentId = parent.id)
@@ -144,7 +155,20 @@ fun csvToArchive(csv: String, now: Long): ArchiveData? {
  * (matched by name) and drop rows identical to a live local transaction, so importing your own export changes nothing.
  */
 fun reconcileCsv(incoming: ArchiveData, local: ArchiveData): ArchiveData {
-    val walletMap = incoming.wallets.associate { w -> w.id to (local.wallets.firstOrNull { it.name.equals(w.name, true) && it.deletedAt == null } ?: w) }
+    val tops = incoming.wallets.filter { it.parentId == null }.associate { w ->
+        w.id to (local.wallets.firstOrNull { it.name.equals(w.name, true) && it.deletedAt == null && it.parentId == null } ?: w)
+    }
+    val subs = incoming.wallets.filter { it.parentId != null }.associate { w ->
+        val parent = tops[w.parentId]
+        val match = local.wallets.firstOrNull { it.name.equals(w.name, true) && it.deletedAt == null && it.parentId == parent?.id }
+        // A local wallet of the same name that cannot hold sub-wallets (not an investment): keep the row as its own wallet.
+        w.id to when {
+            match != null -> match
+            parent != null && !canHaveSubWallets(parent) -> w.copy(parentId = null, name = "${parent.name}$SUB_SEP${w.name}")
+            else -> w.copy(parentId = parent?.id ?: w.parentId)
+        }
+    }
+    val walletMap = tops + subs
     // Match by kind and name (sub-categories also by parent name), so an income "Tagihan" never lands on the expense root.
     fun parentName(c: Category, all: List<Category>) = all.firstOrNull { it.id == c.parentId }?.name
     val catMap = incoming.categories.associate { c ->
@@ -161,7 +185,7 @@ fun reconcileCsv(incoming: ArchiveData, local: ArchiveData): ArchiveData {
         if (seen.remove(key)) null else m
     }
     return incoming.copy(
-        wallets = incoming.wallets.filter { walletMap[it.id] === it },
+        wallets = incoming.wallets.mapNotNull { w -> walletMap[w.id]?.takeIf { m -> m.id == w.id } },
         categories = incoming.categories.filter { catMap[it.id] === it },
         transactions = txs,
     )

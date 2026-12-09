@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CurrencyExchange
@@ -219,84 +222,184 @@ fun RecurringScreen(vm: AppViewModel) {
 }
 
 @Composable
+private fun kindLabel(k: EntryKind) = when (k) { EntryKind.income -> tr("Pemasukan", "Income"); EntryKind.expense -> tr("Pengeluaran", "Expense"); EntryKind.transfer -> tr("Transfer", "Transfer") }
+
+/** Tab order asked by the user: income, expense, transfer. */
+private val categoryTabs = listOf(EntryKind.income, EntryKind.expense, EntryKind.transfer)
+
+/**
+ * Kategori: one tab per kind (the same name can exist in two kinds). Defaults and the user's own categories look and
+ * behave the same: edit (name, icon, colour) and delete for good. Sub-categories sit inside their root's card.
+ */
+@Composable
 fun CategoriesScreen(vm: AppViewModel) {
     val ledger by vm.ledger.collectAsState()
-    var adding by remember { mutableStateOf(false) }
-    var addingSub by remember { mutableStateOf<Category?>(null) }
+    var kind by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(EntryKind.expense) }
     var openIds by remember { mutableStateOf(setOf<String>()) }
-    var name by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(EntryKind.expense) }
-    @Composable fun kindLabel(k: EntryKind) = when (k) { EntryKind.income -> tr("Pemasukan", "Income"); EntryKind.expense -> tr("Pengeluaran", "Expense"); EntryKind.transfer -> tr("Transfer", "Transfer") }
     Column(Modifier.fillMaxSize()) {
-        TopBar(tr("Kategori", "Categories"), onBack = { vm.back() }, actions = { AppIconButton(Icons.Rounded.Category, { adding = true }, description = tr("Tambah", "Add")) })
+        TopBar(tr("Kategori", "Categories"), onBack = { vm.back() }, actions = {
+            AppIconButton(Icons.Rounded.Add, { vm.go(Route.CategoryForm(kind = kind)) }, description = tr("Tambah kategori", "Add category"))
+        })
+        androidx.compose.material3.TabRow(selectedTabIndex = categoryTabs.indexOf(kind), containerColor = MaterialTheme.colorScheme.surface) {
+            categoryTabs.forEach { k ->
+                androidx.compose.material3.Tab(selected = kind == k, onClick = { kind = k }, text = { Text(kindLabel(k), maxLines = 1) })
+            }
+        }
         Page {
-            Body(tr("Kategori bawaan tidak bisa dihapus, hanya disembunyikan. Sub-kategori opsional dan mewarisi warna kategorinya.", "Default categories can't be deleted, only hidden. Sub-categories are optional and inherit their category's color."))
+            val roots = ledger.rootCategories(kind)
+            if (roots.isEmpty()) EmptyState(Pose.Thinking, tr("Belum ada kategori", "No categories yet"), tr("Tambahkan kategori ${kindLabel(kind).lowercase()} pertamamu.", "Add your first ${kindLabel(kind).lowercase()} category."),
+                action = tr("Tambah kategori", "Add category"), onAction = { vm.go(Route.CategoryForm(kind = kind)) })
             // Each top-level category is one card. Tap its row to open the sub-categories inside the same card.
-            ledger.liveCategories.filter { it.parentId == null && !(it.hidden && it.key in com.arthatis.wallet.core.legacyCategoryKeys) }.forEach { c ->
-                val subs = ledger.liveCategories.filter { it.parentId == c.id }
+            roots.forEach { c ->
+                val subs = ledger.subCategories(c.id)
                 val open = c.id in openIds
                 val tint = hexColor(c.color)
                 AppCard(padding = 0.dp) {
                     Column {
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable(enabled = subs.isNotEmpty()) { openIds = if (open) openIds - c.id else openIds + c.id }
-                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                                .clickable { openIds = if (open) openIds - c.id else openIds + c.id }
+                                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            androidx.compose.material3.Icon(categoryIcon(c.key), null, tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.size(36.dp).clip(CircleShape).background(tint ?: MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                                Icon(categoryIcon(c), null, Modifier.size(20.dp), tint = tint?.let { glyphOn(it) } ?: MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(categoryName(c), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                                Hint(kindLabel(c.kind))
+                                if (subs.isNotEmpty()) Hint(tr("${subs.size} sub-kategori", if (subs.size == 1) "1 sub-category" else "${subs.size} sub-categories"))
                             }
-                            AppIconButton(Icons.Rounded.Add, { addingSub = c }, description = tr("Tambah sub-kategori", "Add sub-category"))
-                            if (c.key != null) AppSwitch(!c.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(hidden = !it)) } })
-                            else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(c.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
-                            if (subs.isNotEmpty()) androidx.compose.material3.Icon(
-                                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) tr("Tutup", "Collapse") else tr("Buka", "Expand"),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            AppIconButton(Icons.Rounded.Edit, { vm.go(Route.CategoryForm(id = c.id)) }, description = tr("Ubah ${categoryName(c)}", "Edit ${categoryName(c)}"))
+                            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) tr("Tutup", "Collapse") else tr("Buka", "Expand"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (open && subs.isNotEmpty()) {
+                        if (open) {
                             Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                             subs.forEach { sub ->
                                 Row(
-                                    Modifier.fillMaxWidth().padding(start = 44.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                                    Modifier.fillMaxWidth().clickable { vm.go(Route.CategoryForm(id = sub.id)) }.padding(start = 28.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     // A sub-category takes its parent's colour and has no icon of its own.
                                     Box(Modifier.size(10.dp).clip(CircleShape).background(tint ?: MaterialTheme.colorScheme.onSurfaceVariant))
                                     Text(categoryName(sub), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                                    if (sub.key != null) AppSwitch(!sub.hidden, { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(hidden = !it)) } })
-                                    else AppButton(tr("Hapus", "Delete"), { vm.viewModelScope_launch { vm.repo.saveCategory(sub.copy(deletedAt = vm.repo.now())) } }, style = BtnStyle.Text, size = BtnSize.XS)
+                                    Icon(Icons.Rounded.Edit, tr("Ubah", "Edit"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().clickable { vm.go(Route.CategoryForm(parentId = c.id)) }.padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(tr("Tambah sub-kategori", "Add sub-category"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
                 }
             }
-
         }
     }
-    if (adding) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { adding = false }, title = { Text(tr("Kategori baru", "New category")) },
+}
+
+/**
+ * Add or edit a category ([id] set) or a sub-category ([parentId] set, or an existing one with a parent).
+ * A root has a name, icon and colour; a sub-category only a name (it inherits the root's colour). The kind is fixed
+ * by the tab it was added from. Delete sits at the bottom, like Ubah dompet.
+ */
+@Composable
+fun CategoryFormScreen(vm: AppViewModel, r: Route.CategoryForm) {
+    val ledger by vm.ledger.collectAsState()
+    val existing = r.id?.let { id -> ledger.liveCategories.firstOrNull { it.id == id } }
+    if (r.id != null && existing == null) { LaunchedEffect(Unit) { vm.back() }; return }
+    val parent = (existing?.parentId ?: r.parentId)?.let { id -> ledger.liveCategories.firstOrNull { it.id == id } }
+    val isSub = parent != null
+    val kind = existing?.kind ?: parent?.kind ?: r.kind ?: EntryKind.expense
+    // The form shows the English label for an untouched default in English; saving it unchanged keeps the stored name.
+    val shownName = existing?.let { categoryName(it) }
+    var name by remember { mutableStateOf(shownName ?: "") }
+    val firstColor = com.arthatis.wallet.core.categoryColors[ledger.rootCategories(kind).size % com.arthatis.wallet.core.categoryColors.size]
+    var icon by remember { mutableStateOf(existing?.let { com.arthatis.wallet.core.categoryIconKey(it.key, it.icon) } ?: "cash") }
+    var color by remember { mutableStateOf(existing?.color ?: parent?.color ?: firstColor) }
+    var deleting by remember { mutableStateOf(false) }
+    val title = when {
+        existing == null && isSub -> tr("Sub-kategori baru", "New sub-category")
+        existing == null -> tr("Kategori ${kindLabel(kind).lowercase()} baru", "New ${kindLabel(kind).lowercase()} category")
+        isSub -> tr("Ubah sub-kategori", "Edit sub-category")
+        else -> tr("Ubah kategori", "Edit category")
+    }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(title, onBack = { vm.back() })
+        Page {
+            if (parent != null) Hint(tr("Di dalam ${categoryName(parent)} · ${kindLabel(kind)}", "Inside ${categoryName(parent)} · ${kindLabel(kind)}"))
+            else Hint(kindLabel(kind))
+            AppTextField(name, { name = it }, if (isSub) tr("Nama sub-kategori", "Sub-category name") else tr("Nama kategori", "Category name"))
+            if (!isSub) CategoryStyleFields(icon, { icon = it }, color, { color = it })
+            AppButton(if (existing == null) tr("Simpan kategori", "Save category") else tr("Simpan perubahan", "Save changes"), {
+                val clean = name.trim()
+                val saved = when {
+                    existing != null && clean == shownName -> existing
+                    existing != null -> existing.copy(name = clean)
+                    else -> Category(newId(), null, clean, kind, parent?.color ?: color, false, com.arthatis.wallet.core.nextCategoryPosition(ledger.categories), 0, parentId = parent?.id)
+                }
+                vm.saveCategories(if (isSub) listOf(saved) else com.arthatis.wallet.core.rootEdit(saved.copy(color = color, icon = icon), ledger.categories))
+                vm.back()
+            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+            if (existing != null) {
+                androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
+                androidx.compose.material3.OutlinedButton(
+                    { deleting = true }, Modifier.fillMaxWidth().height(48.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp))
+                    androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                    Text(if (isSub) tr("Hapus sub-kategori", "Delete sub-category") else tr("Hapus kategori", "Delete category"))
+                }
+            }
+        }
+    }
+    if (existing != null && deleting) CategoryDeleteDialog(vm, existing, ledger, onDismiss = { deleting = false }) { deleting = false; vm.back() }
+}
+
+/**
+ * Delete for good. Unused: a plain confirmation. A used root asks for a replacement of the same kind, and everything
+ * that used it (transactions, recurring entries, budget) moves there. A sub-category's transactions stay in the root.
+ */
+@Composable
+private fun CategoryDeleteDialog(vm: AppViewModel, c: Category, ledger: com.arthatis.wallet.data.Ledger, onDismiss: () -> Unit, onDone: () -> Unit) {
+    val usage = com.arthatis.wallet.core.categoryUsage(c.id, ledger.categories, ledger.txs, ledger.recurring, ledger.budgets)
+    val label = categoryName(c)
+    if (c.parentId != null || usage.total == 0) {
+        val body = when {
+            c.parentId != null && usage.txs > 0 -> tr("${usage.txs} transaksinya tetap di ${categoryName(ledger.category(c.parentId))}, tanpa sub-kategori. Tidak bisa dibatalkan.", "Its ${usage.txs} transactions stay in ${categoryName(ledger.category(c.parentId))}, without a sub-category. This can't be undone.")
+            c.parentId == null && ledger.subCategories(c.id).isNotEmpty() -> tr("Sub-kategorinya ikut terhapus. Tidak bisa dibatalkan.", "Its sub-categories are deleted too. This can't be undone.")
+            else -> tr("Tidak bisa dibatalkan.", "This can't be undone.")
+        }
+        ConfirmDialog(tr("Hapus $label?", "Delete $label?"), body, tr("Hapus", "Delete"), onDismiss) { vm.deleteCategory(c.id, null); onDone() }
+        return
+    }
+    val options = com.arthatis.wallet.core.replacementCategories(c.id, c.kind, ledger.categories)
+    var target by remember { mutableStateOf<String?>(null) }
+    val parts = buildList {
+        if (usage.txs > 0) add(tr("${usage.txs} transaksi", if (usage.txs == 1) "1 transaction" else "${usage.txs} transactions"))
+        if (usage.recurring > 0) add(tr("${usage.recurring} transaksi berulang", if (usage.recurring == 1) "1 recurring entry" else "${usage.recurring} recurring entries"))
+        if (usage.budgets > 0) add(tr("anggaran", "a budget"))
+    }.joinToString(", ")
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(tr("Hapus $label?", "Delete $label?")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppTextField(name, { name = it }, tr("Nama", "Name"))
-                ChipRow { AppChip(tr("Pengeluaran", "Expense"), kind == EntryKind.expense, { kind = EntryKind.expense }); AppChip(tr("Pemasukan", "Income"), kind == EntryKind.income, { kind = EntryKind.income }); AppChip(tr("Transfer", "Transfer"), kind == EntryKind.transfer, { kind = EntryKind.transfer }) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (options.isEmpty()) Text(tr("$label dipakai $parts. Buat kategori ${kindLabel(c.kind).lowercase()} lain dulu untuk menampungnya.", "$label is used by $parts. Create another ${kindLabel(c.kind).lowercase()} category first to take them over."))
+                else {
+                    Text(tr("$label dipakai $parts. Pilih kategori pengganti; semuanya dipindah ke sana. Tidak bisa dibatalkan.", "$label is used by $parts. Pick a replacement; everything moves there. This can't be undone."))
+                    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                        ChipRow { options.forEach { o -> AppChip(categoryName(o), target == o.id, { target = o.id }, leading = categoryIcon(o)) } }
+                    }
+                }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton({ if (name.isNotBlank()) { vm.viewModelScope_launch { vm.repo.saveCategory(Category(newId(), null, name.trim(), kind, "#717970", false, 100 + ledger.categories.size, 0)) }; name = ""; adding = false } }) { Text(tr("Simpan", "Save")) } },
-        dismissButton = { androidx.compose.material3.TextButton({ adding = false }) { Text(tr("Batal", "Cancel")) } },
+        confirmButton = { if (options.isNotEmpty()) androidx.compose.material3.TextButton({ target?.let { vm.deleteCategory(c.id, it); onDone() } }, enabled = target != null) { Text(tr("Pindahkan dan hapus", "Move and delete"), color = if (target != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) } },
+        dismissButton = { androidx.compose.material3.TextButton(onDismiss) { Text(if (options.isEmpty()) tr("Tutup", "Close") else tr("Batal", "Cancel")) } },
     )
-    addingSub?.let { parent ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { addingSub = null }, title = { Text(tr("Sub-kategori untuk ${categoryName(parent)}", "Sub-category for ${categoryName(parent)}")) },
-            text = { AppTextField(name, { name = it }, tr("Nama sub-kategori", "Sub-category name")) },
-            confirmButton = { androidx.compose.material3.TextButton({ if (name.isNotBlank()) { vm.viewModelScope_launch { vm.repo.saveCategory(Category(newId(), null, name.trim(), parent.kind, parent.color, false, 100 + ledger.categories.size, 0, parentId = parent.id)) }; name = ""; addingSub = null } }) { Text(tr("Simpan", "Save")) } },
-            dismissButton = { androidx.compose.material3.TextButton({ addingSub = null }) { Text(tr("Batal", "Cancel")) } },
-        )
-    }
 }
 
 @Composable
@@ -355,7 +458,7 @@ fun BudgetsScreen(vm: AppViewModel) {
         TopBar(tr("Anggaran", "Budgets"), onBack = { vm.back() })
         Page {
             Body(tr("Anggaran bulanan per kategori dalam $currency. Tagihan bersifat tetap dan tidak dianggarkan.", "Monthly budget per category in $currency. Bills are fixed and not budgeted."))
-            ledger.liveCategories.filter { it.parentId == null && it.kind == EntryKind.expense && !it.hidden && it.key != "exp:tagihan" }.forEach { c ->
+            ledger.liveCategories.filter { it.parentId == null && it.kind == EntryKind.expense && it.key != "exp:tagihan" }.forEach { c ->
                 val line = lines[c.id]
                 AppCard(onClick = { text = line?.budgetMinor?.let { com.arthatis.wallet.core.toMajor(it, currency).toPlainString() } ?: ""; editing = c }) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

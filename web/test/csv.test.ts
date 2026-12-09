@@ -79,12 +79,13 @@ describe("matching categories on import", () => {
   const expenseTagihan: Category = { id: "cat_exp:tagihan", key: "exp:tagihan", name: "Tagihan", kind: "expense", color: "#3A646F", hidden: false, position: 9, updatedAt: 0, deletedAt: null, parentId: null };
   const csvWith = (row: string) => ["date,wallet,kind,category,amount,currency,to_wallet,to_amount,note,subcategory", row].join("\n");
 
-  it("matches a root by kind and name, so an income Tagihan never lands on the expense root", () => {
-    const local: Ledger = { ...emptyLedger(), wallets: [wallet], categories: [expenseTagihan] };
-    const out = csvToArchive(csvWith('2026-11-30,"BCA",income,"Tagihan",100,IDR,"","","gaji",""'), local)!;
-    expect(out.transactions[0]!.categoryId).toBe("cat_inc:tagihan");
-    expect(out.categories.find((c) => c.id === "cat_inc:tagihan")!.kind).toBe("income");
-    expect(out.categories.some((c) => c.id === expenseTagihan.id)).toBe(false);
+  it("matches a root by kind and name, so an income Pendidikan never lands on the expense root", () => {
+    const expensePendidikan: Category = { ...expenseTagihan, id: "cat_exp:pendidikan", key: "exp:pendidikan", name: "Pendidikan" };
+    const local: Ledger = { ...emptyLedger(), wallets: [wallet], categories: [expensePendidikan] };
+    const out = csvToArchive(csvWith('2026-11-30,"BCA",income,"Pendidikan",100,IDR,"","","beasiswa",""'), local)!;
+    expect(out.transactions[0]!.categoryId).toBe("cat_inc:pendidikan");
+    expect(out.categories.find((c) => c.id === "cat_inc:pendidikan")!.kind).toBe("income");
+    expect(out.categories.some((c) => c.id === expensePendidikan.id)).toBe(false);
   });
 
   it("matches a sub-category by parent and name, so a Kafe under another root is a new sub", () => {

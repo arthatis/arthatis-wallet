@@ -59,6 +59,10 @@ sealed interface Route {
     data class AddTx(val walletId: String? = null, val editId: String? = null, val kind: EntryKind? = null) : Route
     data object Receipt : Route
     data object AddWallet : Route
+    /** A new sub-wallet under the investment wallet [parentId]. */
+    data class AddSubWallet(val parentId: String) : Route
+    /** "Perbarui nilai": set a wallet's current value; the difference is recorded as a value adjustment. */
+    data class Revalue(val walletId: String) : Route
     data class Transfer(val fromId: String?) : Route
     data object Chat : Route
     data class BarengDetail(val id: String) : Route
@@ -73,6 +77,7 @@ sealed interface Route {
     data class RecurringForm(val id: String? = null) : Route
     data class EditWallet(val id: String) : Route
     data object Categories : Route
+    data class CategoryForm(val id: String? = null, val kind: EntryKind? = null, val parentId: String? = null) : Route
     data object Currencies : Route
     data object AiSettings : Route
     data object Budgets : Route
@@ -306,7 +311,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveWallet(name: String, kind: WalletKind, currency: String, openingMinor: Long, icon: String? = null, color: String? = null, creditLimitMinor: Long? = null, dueDay: Int? = null) {
         viewModelScope.launch {
-            repo.saveWallet(Wallet(newId(), name, kind, currency, openingMinor, repo.nextWalletPosition(), 0, icon = icon, color = color, creditLimitMinor = creditLimitMinor, dueDay = dueDay))
+            repo.saveWallet(Wallet(newId(), name, kind, currency, openingMinor, repo.placeNewWallet(kind == WalletKind.kartu), 0, icon = icon, color = color, creditLimitMinor = creditLimitMinor, dueDay = dueDay))
             runSync()
         }
     }
@@ -314,13 +319,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Name, icon, colour and opening balance can change; type and currency never do. */
     fun updateWallet(w: Wallet) { viewModelScope.launch { repo.saveWallet(w); runSync() } }
 
+    /** A sub-wallet under an investment wallet (see core/SubWallets.kt). */
+    fun saveSubWallet(parent: Wallet, name: String, openingMinor: Long, icon: String?, color: String?) {
+        viewModelScope.launch {
+            com.arthatis.wallet.core.newSubWallet(newId(), parent, ledger.value.wallets, name, openingMinor, icon, color, 0)?.let { repo.saveWallet(it) }
+            runSync()
+        }
+    }
+
+    /** Records the entry that brings [wallet]'s own balance to [newValueMinor] (a gain is income, a loss an expense). */
+    fun revalue(wallet: Wallet, newValueMinor: Long, categoryId: String, subCategoryId: String?, note: String) {
+        viewModelScope.launch {
+            com.arthatis.wallet.core.revaluation(newId(), wallet, ledger.value.txs, newValueMinor, categoryId, subCategoryId, note, System.currentTimeMillis())?.let { repo.saveTx(it) }
+            runSync()
+        }
+    }
+
     fun saveTx(tx: Tx) { viewModelScope.launch { repo.saveTx(tx); runSync() } }
     fun deleteTx(tx: Tx) { viewModelScope.launch { repo.deleteTx(tx); runSync() } }
     fun deleteWallet(w: Wallet) { viewModelScope.launch { repo.deleteWallet(w); runSync() } }
+    fun saveWalletOrder(ordered: List<Wallet>) { viewModelScope.launch { repo.saveWalletOrder(ordered); runSync() } }
+    fun saveCategories(cats: List<com.arthatis.wallet.core.Category>) { viewModelScope.launch { cats.forEach { repo.saveCategory(it) }; runSync() } }
+    fun deleteCategory(id: String, replacementId: String?) { viewModelScope.launch { repo.deleteCategory(id, replacementId); runSync() } }
 
     /** Returns false when a needed rate is missing (the UI then asks for a manual rate). */
-    suspend fun transfer(from: Wallet, to: Wallet, amountMinor: Long, manualRate: BigDecimal?, note: String, receivedMinor: Long? = null, feeMinor: Long = 0, categoryId: String? = null, subCategoryId: String? = null): Boolean {
-        val tx = buildTransfer(newId(), from, to, amountMinor, rates.value, manualRate, System.currentTimeMillis(), 0, note, receivedMinor, feeMinor,
+    /** [id] of a saved transfer replaces it (an edit); a new id adds one. */
+    suspend fun transfer(from: Wallet, to: Wallet, amountMinor: Long, manualRate: BigDecimal?, note: String, receivedMinor: Long? = null, feeMinor: Long = 0, categoryId: String? = null, subCategoryId: String? = null,
+                         id: String = newId(), occurredAt: Long = System.currentTimeMillis()): Boolean {
+        val tx = buildTransfer(id, from, to, amountMinor, rates.value, manualRate, occurredAt, 0, note, receivedMinor, feeMinor,
             categoryId, subCategoryId = subCategoryId) ?: return false
         repo.saveTx(tx); runSync(); return true
     }
@@ -490,7 +516,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Through buildTransfer, so the destination amount and the rate are right across currencies.
                 val from = ledger.value.wallet(id) ?: return@launch
                 val to = toWalletId?.let { ledger.value.wallet(it) } ?: return@launch
-                if (!transfer(from, to, draft.amountMinor, null, draft.note)) {
+                val categoryId = draft.categoryId ?: ledger.value.rootCategories(EntryKind.transfer).firstOrNull()?.id
+                if (categoryId == null) { say(t("Buat kategori transfer dulu di Pengaturan → Kategori.", "Add a transfer category first in Settings → Categories.")); return@launch }
+                if (!transfer(from, to, draft.amountMinor, null, draft.note, categoryId = categoryId)) {
                     say(t("Kurs belum tersedia. Isi kurs manual di layar Transfer.", "Rate unavailable. Enter a manual rate on the Transfer screen."))
                     go(Route.Transfer(from.id)); return@launch
                 }

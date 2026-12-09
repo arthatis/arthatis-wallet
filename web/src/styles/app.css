@@ -39,7 +39,12 @@ h1, h2, h3, p { margin: 0; }
 .card.shared .muted, .card.shared .small { color: var(--onSecondaryContainer); opacity: .85; }
 .card.shared .link { color: var(--onSecondaryContainer); font-weight: 600; }
 .gcollected { color: var(--onSurface); font-weight: 600; font-size: 16px; margin-right: 6px; }
-.card.shared .shared-total { font-size: 24px; line-height: 32px; font-weight: 600; }
+.card.shared { padding: 10px 12px; gap: 4px; align-content: start; }
+.card.shared .shared-total { font-size: 18px; line-height: 24px; font-weight: 600; }
+.card.shared .shared-row { padding: 4px 8px; gap: 8px; }
+.card.shared .shared-row .icon { width: 28px; height: 28px; }
+.card.shared .shared-row .icon svg { width: 18px; height: 18px; }
+.card.shared .list { gap: 4px; }
 .card.shared .row { background: var(--surfaceContainerLowest); color: var(--onSurface); }
 .card.shared .row .muted { color: var(--onSurfaceVariant); opacity: 1; }
 .grid { display: grid; gap: 16px; }
@@ -104,14 +109,14 @@ dialog.photo-zoom img { display: block; width: min(86vw, 86vh, 640px); aspect-ra
 .btn[hidden] { display: none; }
 .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.cols-top { grid-template-columns: 1.4fr 1fr; }
+.cols-top { grid-template-columns: 1.4fr 1fr; align-items: start; }
 .section-title { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; font-weight: 500; }
 .section-title .grow { flex: 1; }
 /* An icon in a section title (Security: the lock) has no size of its own: without this it fills the card. */
 .section-title svg { width: 20px; height: 20px; flex: none; fill: currentColor; color: var(--primary); }
 .link { color: var(--primary); font-weight: 500; background: none; border: 0; padding: 4px 0; }
-.hero { background: var(--primaryContainer); color: var(--onPrimaryContainer); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
-.hero .big { font-size: 32px; line-height: 40px; font-weight: 600; }
+.hero { background: var(--primaryContainer); color: var(--onPrimaryContainer); border-radius: 16px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
+.hero .big { font-size: 22px; line-height: 28px; font-weight: 600; }
 .hero hr { border: 0; height: 1px; background: var(--outlineVariant); width: 100%; margin: 0; }
 .hero .stats { display: flex; gap: 24px; }
 .hero .income { color: var(--onPrimaryContainer); font-weight: 500; font-size: 16px; }
@@ -143,6 +148,8 @@ button.row:hover { background: var(--surfaceContainer); }
 .btn.outlined { background: transparent; color: var(--onSurfaceVariant); box-shadow: inset 0 0 0 1px var(--outline); }
 .btn.text { background: transparent; color: var(--primary); }
 .btn.danger { color: var(--error); }
+/* A filled danger button (the confirm button of a delete dialog): red fill, so its label stays readable. */
+.btn.danger:not(.text):not(.outlined):not(.tonal) { background: var(--error); color: var(--onError); }
 /* Delete actions sit on a tinted background so they read as buttons, not as plain text. */
 .btn.text.danger { background: var(--errorContainer); color: var(--onErrorContainer); }
 .btn.lg { min-height: 44px; padding: 0 20px; font-size: 16px; }
@@ -191,6 +198,28 @@ input[type="checkbox"] { accent-color: var(--primary); width: 18px; height: 18px
 .page-empty .empty { min-height: 0; }
 
 /* Settings: categories as cards. Root header toggles its sub-categories (closed by default). */
+/* Category tabs (Settings → Kategori): one tab per kind. */
+.tabs { display: flex; border-bottom: 1px solid var(--outlineVariant); margin: 4px 0 12px; overflow-x: auto; }
+.tab { flex: 1; min-width: max-content; background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 16px; font: inherit; font-weight: 500; color: var(--onSurfaceVariant); cursor: pointer; }
+.tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
+.tab:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
+.cat-toggle .icon { width: 36px; height: 36px; border-radius: var(--shape-medium); display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--wc) 18%, transparent); color: var(--wc); }
+.cat-toggle .icon svg { width: 22px; height: 22px; fill: currentColor; }
+.cat-sub svg { width: 16px; height: 16px; fill: currentColor; color: var(--onSurfaceVariant); flex: none; }
+button.cat-sub { width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.cat-sub:hover { background: var(--surfaceContainerHigh); }
+.cat-add svg { width: 18px; height: 18px; fill: currentColor; }
+/* Wallets page toolbar and the "Atur urutan" drag-and-drop list. */
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+.toolbar .btn svg { width: 18px; height: 18px; fill: currentColor; }
+.arrange { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 720px; }
+.arrange-item { display: flex; align-items: center; gap: 4px; border-radius: 10px; }
+.arrange-item .row { flex: 1; }
+.arrange-item.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgb(0 0 0 / .18); background: var(--surface); }
+.drag-handle { width: 40px; height: 56px; display: grid; place-items: center; background: none; border: 0; border-radius: 8px; color: var(--onSurfaceVariant); cursor: grab; touch-action: none; flex: none; }
+.drag-handle:active { cursor: grabbing; }
+.drag-handle svg { width: 24px; height: 24px; fill: currentColor; }
+.drag-handle:focus-visible { outline: 3px solid var(--primary); }
 .cat-group { background: var(--surfaceContainerLow); border-radius: 10px; overflow: hidden; }
 .cat-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 0; }
 .cat-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: none; border: 0; text-align: left; font: inherit; color: inherit; }
@@ -254,3 +283,47 @@ code { background: color-mix(in srgb, currentColor 12%, transparent); padding: 2
 .swatch span { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--outlineVariant); background: var(--secondaryContainer); color: var(--onSecondaryContainer); font-size: 13px; }
 .swatch input:checked + span { outline: 3px solid var(--onSurface); outline-offset: 2px; }
 .pick input:focus-visible + span, .swatch input:focus-visible + span { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+/* Investment wallet detail: sub-wallets with their actions (wrap under the row on narrow screens). */
+.wallet-detail { max-width: 880px; }
+.wallet-detail .detail-total { font-size: 28px; line-height: 36px; font-weight: 500; margin-top: -8px; }
+.sub-row { flex-wrap: wrap; }
+.sub-row .sub-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.sub-row .sub-actions .btn svg { width: 18px; height: 18px; fill: currentColor; }
+.sub-row .move.up svg { transform: rotate(180deg); }
+.sub-row .move:disabled { opacity: .35; cursor: default; }
+.sub-row.unallocated { background: var(--surfaceContainer); }
+@media (max-width: 720px) { .sub-row .sub-actions { width: 100%; justify-content: flex-end; } }
+.reval-preview { margin: 0; font-weight: 500; min-height: 1.4em; }
+.reval-preview.in { color: var(--primary); }
+.reval-preview.out { color: var(--error); }
+
+/* Dashboard: saldo + ringkasan kecil di kolom kiri, sejajar dengan kartu Bareng. */
+.stack-col { display: grid; gap: 8px; align-content: start; }
+.summary-card { padding: 10px 12px; gap: 6px; }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+/* AI & privacy page: chat on the wide column, settings beside it; stacked on narrow screens. */
+.ai-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.chat-card { grid-template-rows: auto 1fr auto; min-height: 560px; max-height: calc(100vh - 140px); }
+.chat-head { display: flex; align-items: center; gap: 12px; }
+.chat-head img { width: 40px; height: 40px; object-fit: contain; }
+.chat-head .texts { display: grid; flex: 1; }
+.chat-log { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; padding: 4px 2px; }
+.chat-msg { max-width: 80%; padding: 10px 14px; border-radius: 18px; white-space: pre-wrap; line-height: 1.45; }
+.chat-msg.me { align-self: flex-end; background: var(--primaryContainer); color: var(--onPrimaryContainer); border-bottom-right-radius: 6px; }
+.chat-msg.ai { align-self: flex-start; background: var(--surfaceContainerHigh); border-bottom-left-radius: 6px; }
+.chat-empty { margin: auto 0; display: grid; gap: 12px; }
+.chat-empty .empty { min-height: 0; }
+.chat-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.chat-example { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--outlineVariant, var(--outline)); background: var(--surfaceContainerLowest, transparent); color: inherit; font: inherit; cursor: pointer; }
+.chat-example:hover { background: var(--surfaceContainerHigh); }
+.chat-input { height: 48px; }
+.engine-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.engine-steps li { display: flex; align-items: center; gap: 12px; }
+.engine-steps li.off { opacity: .5; }
+.engine-steps .texts { display: grid; }
+.step-n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--secondaryContainer); color: var(--onSecondaryContainer); flex: none; }
+.info-box { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: var(--tertiaryContainer, var(--secondaryContainer)); color: var(--onTertiaryContainer, var(--onSecondaryContainer)); font-size: 14px; }
+.info-box svg { width: 18px; height: 18px; fill: currentColor; flex: none; margin-top: 1px; }
+@media (max-width: 1100px) { .ai-layout { grid-template-columns: 1fr; } .chat-card { min-height: 480px; max-height: none; } .chat-log { max-height: 60vh; } }
