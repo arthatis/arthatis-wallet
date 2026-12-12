@@ -30,7 +30,19 @@ class Session {
   vaultKey: Uint8Array | null = null;
   rows = new Map<string, Row>();
   online = true;
-  readonly api = new Api(API_BASE, () => this.token);
+  /** Why the browser was signed out by the server, shown on the QR screen; null after a manual unlink. */
+  ended: "gone" | null = null;
+  readonly api = new Api(API_BASE, () => this.token, () => void this.signedOut());
+
+  /**
+   * The server answered 401 to this browser's token: its vault was deleted (e.g. "Mulai baru" on the phone) or the
+   * session was revoked. Nothing here can be recovered, so the browser forgets everything and shows the QR screen.
+   */
+  async signedOut() {
+    if (DEMO || !this.token) return;
+    this.ended = "gone";
+    await this.logout(false);
+  }
 
   get linked() { return !!this.token && !!this.vaultKey; }
   private key = (e: string, id: string) => `${e}|${id}`;
@@ -129,7 +141,7 @@ class Session {
       if (this.info?.activationRequired && (wasBlocked || Date.now() - this.infoAt > 30 * 60_000)) void this.loadInfo();
       return true;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) { await this.logout(false); return false; }
+      if (e instanceof ApiError && e.status === 401) { await this.signedOut(); return false; }
       if (e instanceof ApiError && (e.status === 402 || e.status === 403)) {
         this.blocked = e.status === 402 ? "payment_required" : "suspended"; emit(); return false;
       }

@@ -240,10 +240,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: com.arthatis.wallet.net.ApiException) {
             // A refused registration must not leave a half-connected state behind.
             prefs.disconnect(); prefs.serverMode = ServerMode.None; reloadSettings()
-            // The code was right but the email holds another vault: ask instead of failing.
-            if (e.code == "email_in_use" && email.isNotBlank() && emailCode.isNotBlank()) reportEmailConflict(EmailConflict(true, mode, url, email, emailCode))
-            else if (!silent) say(gateMessage(e.code ?: "http_${e.status}"))
-            e.code ?: "http_${e.status}"
+            // The code was right but the email holds another vault: ask instead of failing. Never ask again after
+            // "Mulai baru" was already sent: an older server ignores `replace`, and asking again would loop forever.
+            val code = if (e.code == "email_in_use" && (replace || !e.canReplace)) com.arthatis.wallet.sync.EMAIL_IN_USE_OLD_SERVER else e.code ?: "http_${e.status}"
+            if (!replace && e.code == "email_in_use" && email.isNotBlank() && emailCode.isNotBlank()) reportEmailConflict(EmailConflict(true, mode, url, email, emailCode, e.canReplace))
+            else if (!silent) say(gateMessage(code))
+            code
         } catch (e: Exception) {
             _offline.value = true
             if (!silent) say(t("Tidak bisa terhubung ke server.", "Can't reach the server."))
@@ -259,6 +261,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         "wrong_code" -> t("Kode salah.", "Wrong code.")
         "too_many_attempts" -> t("Terlalu banyak percobaan. Minta kode baru nanti.", "Too many attempts. Ask for a new code later.")
         "email_in_use" -> t("Email ini sudah dipakai vault lain.", "This email is already used by another vault.")
+        com.arthatis.wallet.sync.EMAIL_IN_USE_OLD_SERVER -> t("Email ini sudah dipakai vault lain, dan server ini belum mendukung Mulai baru. Perbarui server ke versi terbaru, atau pulihkan vault lama.", "This email already belongs to another vault, and this server can't start over yet. Update the server, or restore the old vault.")
         "rate_limited" -> t("Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.", "Too many registrations from this network. Try again later.")
         "mail_not_configured" -> t("Server ini belum punya pengiriman email (SMTP).", "This server has no email delivery (SMTP).")
         "resend_cooldown" -> t("Tunggu semenit sebelum meminta kode lagi.", "Wait a minute before asking for another code.")
@@ -746,7 +749,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The email typed while registering (or verifying it in Security) belongs to another vault on this server, and the
      * code proved it is the user's. The app asks: continue that vault (recovery key) or start over (it is deleted).
      */
-    data class EmailConflict(val viaRegister: Boolean, val mode: ServerMode, val url: String, val email: String, val code: String)
+    data class EmailConflict(val viaRegister: Boolean, val mode: ServerMode, val url: String, val email: String, val code: String, val canReplace: Boolean = true)
     private val _emailConflict = MutableStateFlow<EmailConflict?>(null)
     val emailConflict: StateFlow<EmailConflict?> = _emailConflict
     fun reportEmailConflict(c: EmailConflict) { _emailConflict.value = c }

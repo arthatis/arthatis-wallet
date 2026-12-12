@@ -45,6 +45,9 @@ data class VaultStatus(
     val payLink: String? get() = payUrl?.let { "$it${if (it.contains('?')) "&" else "?"}v=${java.net.URLEncoder.encode(vaultId, "UTF-8")}" }
 }
 
+/** The email holds another vault and this server can't delete it ("Mulai baru" needs a newer server). */
+const val EMAIL_IN_USE_OLD_SERVER = "email_in_use_old_server"
+
 /** Device identity, vault key, recovery key, and the encrypted sync loop (docs/protocol.md). */
 class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http) {
     private val b64 = Crypto::b64
@@ -188,7 +191,10 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
     /** Step 2: typing the code back proves the inbox is yours. Returns null on success or an error code. */
     suspend fun verifyEmailCode(code: String, replace: Boolean = false): String? = try {
         http.call("POST", "/v1/vault/email/verify", buildJsonObject { put("code", code); if (replace) put("replace", true) }); null
-    } catch (e: ApiException) { e.code ?: "http_${e.status}" } catch (e: java.io.IOException) { "network" }
+    } catch (e: ApiException) {
+        // An older server ignores `replace` and has no "Mulai baru": say so instead of offering it again.
+        if (e.code == "email_in_use" && (replace || !e.canReplace)) EMAIL_IN_USE_OLD_SERVER else e.code ?: "http_${e.status}"
+    } catch (e: java.io.IOException) { "network" }
 
     suspend fun removeEmail() { http.call("DELETE", "/v1/vault/email") }
 

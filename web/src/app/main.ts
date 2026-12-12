@@ -59,11 +59,17 @@ function go(p: string) {
 bindAmountInputs(groupAmount);
 
 // --- Login (W03) --------------------------------------------------------------------------------
+let onLogin = false;
 async function renderLogin() {
+  onLogin = true;
   applyTheme();
   root.innerHTML = `<div class="login"><div class="left"><img src="${asset("design/wave.png")}" alt="Ollie"><h1>Arthatis Web</h1><p>${t("Mirror penuh dari ponselmu. Bisa lihat, tambah, ubah, dan hapus — sama seperti di aplikasi.", "A full mirror of your phone. View, add, edit and delete — just like in the app.")}</p><ul><li>✓ ${t("CRUD penuh di browser", "Full CRUD in the browser")}</li><li>✓ ${t("Wallet bareng & anggota", "Shared wallets & members")}</li><li>✓ ${t("E2EE: server tidak bisa membaca", "E2EE: the server can't read it")}</li><li>✓ ${t("Cabut sesi kapan saja", "Revoke sessions any time")}</li></ul></div>
     <div class="right"><div class="panel"><h1 style="font-size:28px">${t("Masuk dengan QR", "Sign in with QR")}</h1><p class="muted">${t("Buka Arthatis di ponsel, lalu pilih Pengaturan › Keamanan › Tambah sesi web.", "Open Arthatis on your phone, then Settings › Security › Add web session.")}</p><canvas id="qr" class="qr" width="240" height="240"></canvas><div id="login-status" class="muted"></div><div class="code" id="code"></div><p class="muted small">${t("Setujui hanya jika kamu membuka halaman ini.", "Approve only if you opened this page.")}</p><p class="muted small">${t("Belum punya aplikasi? Unduh gratis untuk Android.", "No app yet? Download it free for Android.")}</p></div></div></div>`;
   const status = $("#login-status")!;
+  if (session.ended === "gone") {
+    status.insertAdjacentHTML("beforebegin", `<div class="info-box" role="status">${icon("lock")}<span>${t("Sesi web ini berakhir: vault-nya tidak ada lagi di server (sudah dihapus) atau sesinya dicabut. Pindai QR baru dari HP untuk masuk lagi.", "This web session ended: its vault is no longer on the server (deleted) or the session was revoked. Scan a new QR from your phone to sign in again.")}</span></div>`);
+    session.ended = null;
+  }
   try {
     link = await session.startLink();
     await QRCode.toCanvas($<HTMLCanvasElement>("#qr")!, link.qr, { width: 216, margin: 0 });
@@ -115,6 +121,19 @@ window.addEventListener("resize", () => fitAmounts());
 
 function render() {
   if (!session.linked) return;
+  onLogin = false;
+  try { renderShell(); } catch (e) {
+    // Never a blank page: if a page fails to draw (e.g. data from an older version), say so and offer a way out.
+    console.error(e);
+    root.innerHTML = `<div class="login"><div class="right"><div class="panel">${emptyState("worried", t("Halaman ini gagal ditampilkan.", "This page couldn't be shown."))}
+      <p class="muted small">${t("Coba muat ulang. Bila tetap gagal, putuskan browser ini lalu pindai QR baru dari HP; datamu tetap aman di HP dan server.", "Try reloading. If it still fails, unlink this browser and scan a new QR from your phone; your data stays safe on the phone and server.")}</p>
+      <div class="chips"><button class="btn" id="fail-reload">${t("Muat ulang", "Reload")}</button><button class="btn outlined" id="fail-unlink">${t("Putuskan browser ini", "Unlink this browser")}</button></div></div></div></div>`;
+    $("#fail-reload")?.addEventListener("click", () => location.reload());
+    $("#fail-unlink")?.addEventListener("click", async () => { await session.logout(true); await renderLogin(); });
+  }
+}
+
+function renderShell() {
   const c = ctx();
   const active = page === "security" || page === "currencies" ? "settings" : page;
   root.innerHTML = `<div class="shell"><aside class="sidebar" aria-label="Menu"><div class="logo"><img src="${asset("design/wave.png")}" alt="">Arthatis</div>${navItems().map(([id, a, b, ic]) => `<button class="nav" data-act="go" data-page="${id}" ${active === id ? 'aria-current="page"' : ""}>${icon(ic)}<span>${t(a, b)}</span></button>`).join("")}<span class="spacer"></span><div class="side-footer"><b class="small">${t("E2EE aktif", "E2EE on")}</b><span class="muted small">${DEMO ? t(`Demo · v${pkg.version}`, `Demo · v${pkg.version}`) : t(`${sessionCount} sesi web · v${pkg.version}`, `${sessionCount} web sessions · v${pkg.version}`)}</span></div></aside>
@@ -268,7 +287,7 @@ function wire(c: P.Ctx) {
   handlers = {
     go: (el) => go(el.dataset.page!),
     logout: async () => {
-      if (await confirmDialog(t("Putuskan tautan?", "Unlink this browser?"), t("Browser ini logout dan cache-nya dihapus. Salinan di server tetap ada.", "This browser is logged out and its cache cleared. The server copy stays."), t("Putuskan", "Unlink"))) { await session.logout(); await boot(); }
+      if (await confirmDialog(t("Putuskan tautan?", "Unlink this browser?"), t("Browser ini logout dan cache-nya dihapus. Salinan di server tetap ada.", "This browser is logged out and its cache cleared. The server copy stays."), t("Putuskan", "Unlink"))) { await session.logout(); }
     },
     filter: (el) => { txState.f = el.dataset.f!; render(); },
     "add-tx": () => void P.txDialog(c),
@@ -381,7 +400,7 @@ function wire(c: P.Ctx) {
     "refresh-rates": async () => { apiRates = await fetchRates(); render(); },
     revoke: async (el) => {
       await session.api.call("DELETE", `/v1/sessions/${el.dataset.id}`).catch(() => {});
-      if (el.dataset.id === session.deviceId) { await session.logout(false); await boot(); return; }
+      if (el.dataset.id === session.deviceId) { await session.logout(false); /* onChange shows the QR screen */ return; }
       await loadSessions(); render();
     },
     "delete-vault": async () => {
@@ -395,10 +414,10 @@ function wire(c: P.Ctx) {
       if (String(f.get("confirm") ?? "").trim().toUpperCase() !== word) { toast(t(`Ketik ${word} persis.`, `Type ${word} exactly.`)); return; }
       try { await session.api.call("DELETE", "/v1/vault"); }
       catch (e) { toast((e as { code?: string })?.code === "admin_cannot_delete" ? t("Vault admin server tidak bisa dihapus.", "The server admin vault can't be deleted.") : t("Gagal. Periksa koneksi ke server.", "Failed. Check the server connection.")); return; }
-      await session.logout(false); await boot();
+      await session.logout(false); /* onChange shows the QR screen */
       toast(t("Vault dihapus dari server. Browser ini sudah logout.", "The vault was deleted from the server. This browser is signed out."));
     },
-    "revoke-all": async () => { await session.api.call("POST", "/v1/sessions/revoke-all").catch(() => {}); await session.logout(false); await boot(); },
+    "revoke-all": async () => { await session.api.call("POST", "/v1/sessions/revoke-all").catch(() => {}); await session.logout(false); /* onChange shows the QR screen */ },
   };
 }
 
@@ -437,7 +456,8 @@ async function boot() {
     if (page === "bareng" || page === "dashboard") void refreshGroups();
     return;
   }
-  if (!subscribed) { subscribed = true; onChange(() => { if (session.linked) render(); }); setInterval(() => void session.sync(), 30_000); }
+  // Signed out by the server (vault gone, session revoked): straight to the QR screen, never a stale or empty page.
+  if (!subscribed) { subscribed = true; onChange(() => { if (session.linked) render(); else if (!onLogin) void renderLogin(); }); setInterval(() => { if (session.linked) void session.sync(); }, 30_000); }
   void (async () => { apiRates = await fetchRates(); await session.loadInfo(); await loadSessions(); if (await session.sync()) P.ensureDefaultCategories(); render(); if (page === "bareng" || page === "dashboard") void refreshGroups(); if (page === "admin") void refreshAdmin(); })();
 }
 

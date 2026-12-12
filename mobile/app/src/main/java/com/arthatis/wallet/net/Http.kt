@@ -8,7 +8,10 @@ import kotlinx.serialization.json.JsonObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-class ApiException(val status: Int, val code: String?, val body: JsonObject?) : Exception("HTTP $status ${code ?: ""}")
+class ApiException(val status: Int, val code: String?, val body: JsonObject?) : Exception("HTTP $status ${code ?: ""}") {
+    /** `email_in_use` from a server that can delete the old vault ("Mulai baru"). Older servers drop `replace` silently. */
+    val canReplace: Boolean get() = (body?.get("canReplace") as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+}
 
 /** Minimal JSON-over-HTTP client. No third-party dependency; no telemetry. */
 class Http(private val base: () -> String?, private val token: () -> String?) {

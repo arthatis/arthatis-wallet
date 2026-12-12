@@ -137,7 +137,7 @@ fun SecurityScreen(vm: AppViewModel) {
                         AppTextField(emailCode, { emailCode = it.filter(Char::isDigit).take(6); emailError = null }, tr("Kode 6 digit", "6-digit code"), keyboard = KeyboardType.Number, error = emailError != null)
                         AppButton(tr("Verifikasi", "Verify"), {
                             scope.launch { emailBusy = true; val e = vm.vault.verifyEmailCode(emailCode); emailBusy = false
-                                if (e == "email_in_use") { vm.reportEmailConflict(com.arthatis.wallet.AppViewModel.EmailConflict(false, vm.prefs.serverMode, vm.prefs.privateUrl, email.trim(), emailCode)); return@launch }
+                                if (e == "email_in_use" || e == com.arthatis.wallet.sync.EMAIL_IN_USE_OLD_SERVER) { vm.reportEmailConflict(com.arthatis.wallet.AppViewModel.EmailConflict(false, vm.prefs.serverMode, vm.prefs.privateUrl, email.trim(), emailCode, canReplace = e == "email_in_use")); return@launch }
                                 emailError = e?.let(::message); if (e == null) { vm.prefs.recoveryEmail = email.trim(); vm.reloadSettings(); emailVerified = true; emailCodeSent = false; emailCode = "" } }
                         }, size = BtnSize.S, enabled = emailCode.length == 6, loading = emailBusy)
                     }

@@ -25,9 +25,18 @@ fun EmailConflictDialogs(vm: AppViewModel) {
     if (!confirmReplace) AlertDialog(
         onDismissRequest = { vm.dismissEmailConflict() },
         title = { Text(tr("Email ini sudah punya vault", "This email already has a vault")) },
-        text = { Text(tr("${c.email.ifBlank { "Email ini" }} sudah dipakai vault lain di server ini. Lanjutkan vault lama untuk mengembalikan datanya (butuh recovery key), atau mulai baru.", "${c.email.ifBlank { "This email" }} already belongs to another vault on this server. Continue that vault to get its data back (needs its recovery key), or start over.")) },
+        text = {
+            Text(
+                if (c.canReplace) tr("${c.email.ifBlank { "Email ini" }} sudah dipakai vault lain di server ini. Lanjutkan vault lama untuk mengembalikan datanya (butuh recovery key), atau mulai baru.", "${c.email.ifBlank { "This email" }} already belongs to another vault on this server. Continue that vault to get its data back (needs its recovery key), or start over.")
+                else tr("${c.email.ifBlank { "Email ini" }} sudah dipakai vault lain di server ini. Lanjutkan vault lama untuk mengembalikan datanya (butuh recovery key). Mulai baru butuh server versi terbaru.", "${c.email.ifBlank { "This email" }} already belongs to another vault on this server. Continue that vault to get its data back (needs its recovery key). Starting over needs the latest server version."),
+            )
+        },
         confirmButton = { TextButton({ vm.continueOldVault() }) { Text(tr("Lanjutkan vault lama", "Continue old vault")) } },
-        dismissButton = { TextButton({ confirmReplace = true }) { Text(tr("Mulai baru", "Start over"), color = MaterialTheme.colorScheme.error) } },
+        // Only a server that sends `canReplace` can delete the old vault; offering it anyway would loop back here.
+        dismissButton = {
+            if (c.canReplace) TextButton({ confirmReplace = true }) { Text(tr("Mulai baru", "Start over"), color = MaterialTheme.colorScheme.error) }
+            else TextButton({ vm.dismissEmailConflict() }) { Text(tr("Tutup", "Close")) }
+        },
     ) else AlertDialog(
         onDismissRequest = { confirmReplace = false },
         title = { Text(tr("Hapus vault lama?", "Delete the old vault?")) },
