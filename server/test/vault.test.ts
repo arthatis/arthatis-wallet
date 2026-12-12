@@ -192,7 +192,24 @@ describe("optional email recovery", () => {
     expect((await ctx.call("PUT", "/v1/vault/email", { token: a.token, body: { email: "same@example.com" } })).status).toBe(429);
     await first.verify();
     const second = await attach(ctx, b.token, "same@example.com");
-    expect((await second.verify()).json.error).toBe("email_in_use");
+    expect((await second.verify()).json).toEqual({ error: "email_in_use", canReplace: true });
+  });
+
+  it("start over: a verified email can replace the vault that held it, which takes its admin and hosted access", async () => {
+    const ctx = makeApp();
+    const old = await ctx.register(); // first vault = admin
+    await (await attach(ctx, old.token, "me@example.com")).verify();
+    ctx.deps.db.prepare("UPDATE vaults SET active_until = 999, ref = 'cust-1' WHERE id = ?").run(old.vaultId);
+    const fresh = await ctx.register();
+    await attach(ctx, fresh.token, "me@example.com");
+    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.text!)![1]!;
+    expect((await ctx.call("POST", "/v1/vault/email/verify", { token: fresh.token, body: { code } })).json.canReplace).toBe(true);
+    const r = await ctx.call("POST", "/v1/vault/email/verify", { token: fresh.token, body: { code, replace: true } });
+    expect(r.json).toEqual({ ok: true, replaced: true });
+    const row = ctx.deps.db.prepare("SELECT email, is_admin, active_until, ref FROM vaults WHERE id = ?").get(fresh.vaultId);
+    expect(row).toEqual({ email: "me@example.com", is_admin: 1, active_until: 999, ref: "cust-1" });
+    expect(ctx.deps.db.prepare("SELECT 1 FROM vaults WHERE id = ?").get(old.vaultId)).toBeUndefined();
+    expect((await ctx.call("GET", "/v1/vault", { token: old.token })).status).toBe(401);
   });
 
   it("issues a one-time link that returns a new device and the recovery blob", async () => {
@@ -215,9 +232,25 @@ describe("optional email recovery", () => {
 
     // Typed by hand: lower case and spaces instead of dashes still match.
     const typed = token.toLowerCase().replace(/-/g, " ");
-    const ok = await ctx.call("POST", "/v1/recovery/verify", { body: { token: typed, label: "HP baru" } });
-    expect(ok.json).toMatchObject({ vaultId: phone.vaultId, recoveryBlob: "d3JhcHBlZA==" });
-    expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token, label: "HP baru" } })).status).toBe(400);
+    const ok = await ctx.call("POST", "/v1/recovery/verify", { body: { token: typed } });
+    expect(ok.json).toEqual({ vaultId: phone.vaultId, recoveryBlob: "d3JhcHBlZA==" });
+    // Checking does not use the code up (a wrong recovery key on the phone can be retried)...
+    expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token } })).status).toBe(200);
+    // ...completing does, and returns the new device.
+    const done = await ctx.call("POST", "/v1/recovery/complete", { body: { token, label: "HP baru" } });
+    expect(done.json).toMatchObject({ vaultId: phone.vaultId }); expect(done.json.token).toBeTruthy();
+    expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token } })).status).toBe(400);
+    expect((await ctx.call("POST", "/v1/recovery/complete", { body: { token, label: "lagi" } })).status).toBe(400);
+  });
+
+  it("limits recovery code checks", async () => {
+    const ctx = makeApp();
+    const phone = await ctx.register();
+    await (await attach(ctx, phone.token, "lim@example.com")).verify();
+    await ctx.call("POST", "/v1/recovery/request", { body: { email: "lim@example.com" } });
+    const token = /\b([A-Z2-9]{4}(?:-[A-Z2-9]{4}){4})\b/.exec(ctx.mails.at(-1)!.text!)![1]!;
+    for (let i = 0; i < 5; i++) expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token } })).status).toBe(200);
+    expect((await ctx.call("POST", "/v1/recovery/verify", { body: { token } })).status).toBe(429);
   });
 
   it("answers 503 when the server has no mail transport", async () => {

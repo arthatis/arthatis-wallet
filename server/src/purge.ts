@@ -36,24 +36,27 @@ function handOverGroup(db: Db, groupId: string, leavingVault: string): boolean {
  * member and deleted only when nobody else is left.
  */
 export function deleteVault(db: Db, vaultId: string, opts: { handOverGroups?: boolean } = {}) {
-  tx(db, () => {
-    const owned = db.prepare("SELECT id FROM groups WHERE owner_vault = ?").all(vaultId) as { id: string }[];
-    for (const g of owned) {
-      if (!opts.handOverGroups || !handOverGroup(db, g.id, vaultId)) deleteGroupData(db, g.id);
-    }
-    // Leaving an active membership in someone else's wallet forces a key rotation, as when a member leaves.
-    db.prepare(
-      "UPDATE groups SET rotate_required = 1 WHERE id IN (SELECT group_id FROM group_members WHERE vault_id = ? AND status = 'active')",
-    ).run(vaultId);
-    db.prepare("DELETE FROM group_votes WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM group_members WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM records WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM magic_links WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM vault_notices WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM link_sessions WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM devices WHERE vault_id = ?").run(vaultId);
-    db.prepare("DELETE FROM vaults WHERE id = ?").run(vaultId);
-  });
+  tx(db, () => deleteVaultRows(db, vaultId, opts));
+}
+
+/** [deleteVault] without its own transaction, for callers already inside one. */
+export function deleteVaultRows(db: Db, vaultId: string, opts: { handOverGroups?: boolean } = {}) {
+  const owned = db.prepare("SELECT id FROM groups WHERE owner_vault = ?").all(vaultId) as { id: string }[];
+  for (const g of owned) {
+    if (!opts.handOverGroups || !handOverGroup(db, g.id, vaultId)) deleteGroupData(db, g.id);
+  }
+  // Leaving an active membership in someone else's wallet forces a key rotation, as when a member leaves.
+  db.prepare(
+    "UPDATE groups SET rotate_required = 1 WHERE id IN (SELECT group_id FROM group_members WHERE vault_id = ? AND status = 'active')",
+  ).run(vaultId);
+  db.prepare("DELETE FROM group_votes WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM group_members WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM records WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM magic_links WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM vault_notices WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM link_sessions WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM devices WHERE vault_id = ?").run(vaultId);
+  db.prepare("DELETE FROM vaults WHERE id = ?").run(vaultId);
 }
 
 /** Hosted servers: vaults that were never activated within [days] are removed. Returns how many. */

@@ -6,7 +6,7 @@ import { normalizeRecoveryCode, randomId, recoveryCode, sessionCode, sha256 } fr
 import { emailVerifyMail, recoveryMail, registerCodeMail } from "../email.ts";
 import { accessOf } from "../access.ts";
 import { tx } from "../db.ts";
-import { deleteVault } from "../purge.ts";
+import { deleteVault, deleteVaultRows } from "../purge.ts";
 import {
   LINK_SESSION_TTL_MS,
   MAGIC_LINK_TTL_MS,
@@ -19,6 +19,7 @@ import {
   linkCreateSchema,
   linkScanSchema,
   recoveryBlobSchema,
+  recoveryCompleteSchema,
   recoveryRequestSchema,
   recoveryVerifySchema,
   registerEmailSchema,
@@ -75,7 +76,8 @@ export function identityRoutes(deps: AppDeps) {
     if (registrationMode() !== "email") return c.json({ error: "not_required" }, 400);
     const email = c.req.valid("json").email.toLowerCase();
     const now = deps.now();
-    const allowed = db.prepare("SELECT 1 FROM allowed_emails WHERE email = ?").get(email);
+    // An address that already holds a vault may also get a code: the person may have reset their phone (continue or start over).
+    const allowed = db.prepare("SELECT 1 FROM allowed_emails WHERE email = ? UNION SELECT 1 FROM vaults WHERE email = ?").get(email, email);
     const last = db.prepare("SELECT sent_at AS sentAt FROM register_email_codes WHERE email = ?").get(email) as { sentAt: number } | undefined;
     if (allowed && !(last && now - last.sentAt < RESEND_COOLDOWN_MS)) {
       const code = String(randomBytes(4).readUInt32BE() % 1_000_000).padStart(6, "0");
@@ -97,6 +99,18 @@ export function identityRoutes(deps: AppDeps) {
 
   const rate = new Map<string, number[]>();
 
+  /**
+   * "Mulai baru": the email code proved the address is yours, so the vault holding it is deleted (its data can't be
+   * read without its recovery key anyway). What the server knows about the person carries over to the new vault:
+   * admin rights, hosted access (paid-until date and billing ref) and a suspension. Call inside a transaction.
+   */
+  function takeOver(oldVaultId: string) {
+    const old = db.prepare("SELECT is_admin, active_until, ref, suspended_at FROM vaults WHERE id = ?").get(oldVaultId) as
+      { is_admin: number; active_until: number | null; ref: string | null; suspended_at: number | null } | undefined;
+    if (old) deleteVaultRows(db, oldVaultId, { handOverGroups: true });
+    return old ?? null;
+  }
+
   // --- Identity: a vault is created with the first phone, no account needed. The very first vault on a server is its admin.
   app.post("/devices", zValidator("json", registerSchema), (c) => {
     const body = c.req.valid("json");
@@ -117,19 +131,23 @@ export function identityRoutes(deps: AppDeps) {
     }
 
     let verifiedEmail: string | null = null;
+    let replacing: string | null = null;
     if (!first && registrationMode() === "email") {
       const email = body.email?.toLowerCase();
       if (!email || !body.emailCode) return c.json({ error: "email_required" }, 403);
       const row = db.prepare("SELECT code_hash AS hash, expires_at AS expires, attempts FROM register_email_codes WHERE email = ?").get(email) as
         | { hash: string; expires: number; attempts: number } | undefined;
-      const allowed = db.prepare("SELECT 1 FROM allowed_emails WHERE email = ?").get(email);
+      const allowed = db.prepare("SELECT 1 FROM allowed_emails WHERE email = ? UNION SELECT 1 FROM vaults WHERE email = ?").get(email, email);
       if (!allowed || !row || row.expires <= now) return c.json({ error: "email_not_allowed" }, 403);
       if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) return c.json({ error: "too_many_attempts" }, 429);
       if (sha256(`register:${email}:${body.emailCode}`) !== row.hash) {
         db.prepare("UPDATE register_email_codes SET attempts = attempts + 1 WHERE email = ?").run(email);
         return c.json({ error: "wrong_code" }, 400);
       }
-      if (db.prepare("SELECT 1 FROM vaults WHERE email = ?").get(email)) return c.json({ error: "email_in_use" }, 409);
+      const holder = db.prepare("SELECT id FROM vaults WHERE email = ?").get(email) as { id: string } | undefined;
+      // The code proves the address is yours: offer to continue that vault (recovery key) or replace it.
+      if (holder && !body.replace) return c.json({ error: "email_in_use", canReplace: true }, 409);
+      replacing = holder?.id ?? null;
       verifiedEmail = email;
     }
 
@@ -137,9 +155,10 @@ export function identityRoutes(deps: AppDeps) {
     const device = tx(db, () => {
       // Re-check inside the transaction so two simultaneous first registrations cannot both become admin.
       const isFirst = (db.prepare("SELECT COUNT(*) AS n FROM vaults").get() as { n: number }).n === 0;
+      const old = replacing ? takeOver(replacing) : null;
       db.prepare(
-        "INSERT INTO vaults (id, box_pub, kem_pub, sign_pub, email, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      ).run(vaultId, body.boxPub, body.kemPub, body.signPub, verifiedEmail, isFirst ? 1 : 0, now);
+        "INSERT INTO vaults (id, box_pub, kem_pub, sign_pub, email, is_admin, active_until, ref, suspended_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(vaultId, body.boxPub, body.kemPub, body.signPub, verifiedEmail, isFirst || old?.is_admin ? 1 : 0, old?.active_until ?? null, old?.ref ?? null, old?.suspended_at ?? null, now);
       if (verifiedEmail) db.prepare("DELETE FROM register_email_codes WHERE email = ?").run(verifiedEmail);
       return newDevice(vaultId, "phone", body.label);
     });
@@ -303,12 +322,21 @@ export function identityRoutes(deps: AppDeps) {
       db.prepare("UPDATE vaults SET email_code_attempts = email_code_attempts + 1 WHERE id = ?").run(vaultId);
       return c.json({ error: "wrong_code" }, 400);
     }
-    const taken = db.prepare("SELECT id FROM vaults WHERE email = ? AND id != ?").get(row.pending, vaultId);
-    if (taken) return c.json({ error: "email_in_use" }, 409);
-    db.prepare(
-      "UPDATE vaults SET email = ?, email_pending = NULL, email_code_hash = NULL, email_code_expires = NULL, email_code_attempts = 0 WHERE id = ?",
-    ).run(row.pending, vaultId);
-    return c.json({ ok: true });
+    const taken = db.prepare("SELECT id FROM vaults WHERE email = ? AND id != ?").get(row.pending, vaultId) as { id: string } | undefined;
+    if (taken && !c.req.valid("json").replace) return c.json({ error: "email_in_use", canReplace: true }, 409);
+    tx(db, () => {
+      const old = taken ? takeOver(taken.id) : null;
+      db.prepare(
+        "UPDATE vaults SET email = ?, email_pending = NULL, email_code_hash = NULL, email_code_expires = NULL, email_code_attempts = 0 WHERE id = ?",
+      ).run(row.pending, vaultId);
+      if (old) {
+        db.prepare(
+          "UPDATE vaults SET is_admin = MAX(is_admin, ?), active_until = MAX(COALESCE(active_until, 0), COALESCE(?, 0)), ref = COALESCE(ref, ?), suspended_at = COALESCE(suspended_at, ?) WHERE id = ?",
+        ).run(old.is_admin, old.active_until, old.ref, old.suspended_at, vaultId);
+        db.prepare("UPDATE vaults SET active_until = NULL WHERE id = ? AND active_until = 0").run(vaultId);
+      }
+    });
+    return c.json({ ok: true, replaced: Boolean(taken) });
   });
 
   app.delete("/vault/email", auth, requirePhone, (c) => {
@@ -356,23 +384,35 @@ export function identityRoutes(deps: AppDeps) {
     return c.json({ ok: true }, 202);
   });
 
-  app.post("/recovery/verify", zValidator("json", recoveryVerifySchema), (c) => {
-    const body = c.req.valid("json");
-    const now = deps.now();
+  function liveLink(token: string) {
     const link = db
-      .prepare("SELECT id, vault_id, expires_at, used_at FROM magic_links WHERE token_hash = ?")
-      .get(sha256(normalizeRecoveryCode(body.token))) as
-      | { id: string; vault_id: string; expires_at: number; used_at: number | null }
+      .prepare("SELECT id, vault_id, expires_at, used_at, attempts FROM magic_links WHERE token_hash = ?")
+      .get(sha256(normalizeRecoveryCode(token))) as
+      | { id: string; vault_id: string; expires_at: number; used_at: number | null; attempts: number }
       | undefined;
-    if (!link || link.used_at !== null || link.expires_at <= now) return c.json({ error: "invalid_token" }, 400);
+    return link && link.used_at === null && link.expires_at > deps.now() ? link : null;
+  }
+
+  // Step 1: the code shows the vault's recovery blob but stays usable, so a wrong recovery key can be retried.
+  app.post("/recovery/verify", zValidator("json", recoveryVerifySchema), (c) => {
+    const link = liveLink(c.req.valid("json").token);
+    if (!link) return c.json({ error: "invalid_token" }, 400);
+    if (link.attempts >= EMAIL_CODE_MAX_ATTEMPTS) return c.json({ error: "too_many_attempts" }, 429);
+    db.prepare("UPDATE magic_links SET attempts = attempts + 1 WHERE id = ?").run(link.id);
+    const vault = db.prepare("SELECT recovery_blob FROM vaults WHERE id = ?").get(link.vault_id) as { recovery_blob: string | null };
+    return c.json({ vaultId: link.vault_id, recoveryBlob: vault.recovery_blob });
+  });
+
+  // Step 2: the phone unlocked the vault with its recovery key; the code is used and the phone joins the vault.
+  app.post("/recovery/complete", zValidator("json", recoveryCompleteSchema), (c) => {
+    const body = c.req.valid("json");
+    const link = liveLink(body.token);
+    if (!link) return c.json({ error: "invalid_token" }, 400);
     const result = tx(db, () => {
-      db.prepare("UPDATE magic_links SET used_at = ? WHERE id = ?").run(now, link.id);
+      db.prepare("UPDATE magic_links SET used_at = ? WHERE id = ?").run(deps.now(), link.id);
       return newDevice(link.vault_id, "phone", body.label);
     });
-    const vault = db
-      .prepare("SELECT recovery_blob FROM vaults WHERE id = ?")
-      .get(link.vault_id) as { recovery_blob: string | null };
-    return c.json({ vaultId: link.vault_id, recoveryBlob: vault.recovery_blob, ...result });
+    return c.json({ vaultId: link.vault_id, ...result });
   });
 
   return app;

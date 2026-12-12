@@ -240,13 +240,16 @@ fun RestoreScreen(vm: AppViewModel, pickBackup: () -> Unit) {
     var sent by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var restoreError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val base = if (mode == ServerMode.Hosted) HOSTED_URL else url.trim().trimEnd('/')
     // A recovery link opened on this phone fills in the code (and the server, when it isn't wallet.arthatis.com).
     val prefill by vm.recoveryPrefill.collectAsState()
     LaunchedEffect(prefill) {
         prefill?.let { p ->
-            token = p.code
+            if (p.code.isNotBlank()) token = p.code
+            // From "Lanjutkan vault lama": the email is known and its recovery code is already on the way.
+            p.email?.let { email = it; sent = true }
             if (p.server != null && p.server != HOSTED_URL) { mode = ServerMode.Private; url = p.server } else mode = ServerMode.Hosted
             vm.takeRecoveryPrefill()
         }
@@ -277,9 +280,10 @@ fun RestoreScreen(vm: AppViewModel, pickBackup: () -> Unit) {
             if (sent) Hint(tr("Jika email terdaftar, kode sudah dikirim.", "If the email is registered, a code is on its way."))
             AppTextField(token, { token = it }, tr("Kode pemulihan", "Recovery code"), placeholder = "XXXX-XXXX-XXXX-XXXX-XXXX")
             AppTextField(key, { key = it }, "Recovery key", supporting = tr("Delapan kelompok empat huruf, contoh ABCD-EFGH-…", "Eight groups of four letters, e.g. ABCD-EFGH-…"))
-            if (failed) Text(tr("Pemulihan gagal. Periksa kode dan recovery key.", "Restore failed. Check the code and recovery key."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (failed) Text(tr("Kode pemulihan tidak bisa dikirim. Periksa server dan email.", "Couldn't send the recovery code. Check the server and email."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            restoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             AppButton(tr("Pulihkan", "Restore"), {
-                scope.launch { busy = true; failed = !vm.restoreFromServer(mode, url.trim().trimEnd('/'), com.arthatis.wallet.core.parseRecoveryCode(token), key); busy = false }
+                scope.launch { busy = true; restoreError = vm.restoreFromServer(mode, url.trim().trimEnd('/'), com.arthatis.wallet.core.parseRecoveryCode(token), key); busy = false }
             }, Modifier.fillMaxWidth(), enabled = token.isNotBlank() && key.isNotBlank(), loading = busy)
         }
     }

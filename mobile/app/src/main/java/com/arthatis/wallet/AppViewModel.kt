@@ -210,7 +210,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Null on success, else an error code from the server (`wrong_code`, `email_not_allowed`, `rate_limited`, …) or `network`.
      * Choosing the server this phone is already registered on keeps the existing vault; only a different server registers.
      */
-    suspend fun connectResult(mode: ServerMode, url: String, silent: Boolean = false, email: String = "", emailCode: String = ""): String? = connectLock.withLock {
+    suspend fun connectResult(mode: ServerMode, url: String, silent: Boolean = false, email: String = "", emailCode: String = "", replace: Boolean = false): String? = connectLock.withLock {
         val before = prefs.serverUrl
         val wasRegistered = vault.connected && prefs.vaultId != null
         if (mode == ServerMode.Private) prefs.privateUrl = url
@@ -232,7 +232,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (mode == ServerMode.None) { reloadSettings(); return@withLock null }
         if (target != before) prefs.recoveryEmail = null
         try {
-            vault.connect(android.os.Build.MODEL, email.ifBlank { null }, emailCode.ifBlank { null })
+            vault.connect(android.os.Build.MODEL, email.ifBlank { null }, emailCode.ifBlank { null }, replace)
             if (email.isNotBlank() && emailCode.isNotBlank()) prefs.recoveryEmail = email.trim()
             reloadSettings()
             runSync()
@@ -240,7 +240,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: com.arthatis.wallet.net.ApiException) {
             // A refused registration must not leave a half-connected state behind.
             prefs.disconnect(); prefs.serverMode = ServerMode.None; reloadSettings()
-            if (!silent) say(gateMessage(e.code ?: "http_${e.status}"))
+            // The code was right but the email holds another vault: ask instead of failing.
+            if (e.code == "email_in_use" && email.isNotBlank() && emailCode.isNotBlank()) reportEmailConflict(EmailConflict(true, mode, url, email, emailCode))
+            else if (!silent) say(gateMessage(e.code ?: "http_${e.status}"))
             e.code ?: "http_${e.status}"
         } catch (e: Exception) {
             _offline.value = true
@@ -574,7 +576,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** From the notification: wait for the splash, then open the drafts. */
     /** Code and server from a recovery link, waiting for the Restore account screen to pick them up. */
-    data class RecoveryPrefill(val code: String, val server: String?)
+    data class RecoveryPrefill(val code: String, val server: String?, val email: String? = null)
     private val _recoveryPrefill = MutableStateFlow<RecoveryPrefill?>(null)
     val recoveryPrefill: StateFlow<RecoveryPrefill?> = _recoveryPrefill
     fun takeRecoveryPrefill() { _recoveryPrefill.value = null }
@@ -706,23 +708,78 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return plan.wallets.size + plan.categories.size + plan.transactions.size + plan.recurring.size + plan.rates.size
     }
 
-    fun wipeEverything() {
+    /**
+     * "Hapus semua data" (12 Dec 2026): deletes what the user recorded here and, through sync, on the server and the web.
+     * The phone stays in its vault (no new keys, no sign-out); settings, profile and shared wallets stay.
+     */
+    fun wipeData() {
         viewModelScope.launch {
-            repo.eraseAll(); prefs.wipeAll(); graph.emailDrafts.clear(); com.arthatis.wallet.email.EmailWorker.schedule(getApplication(), false); vault.ensureKeys(); repo.ensureDefaults()
-            reloadSettings(); reset(Route.Welcome)
+            repo.wipeData(); graph.emailDrafts.clear(); loadEmailDrafts()
+            runSync(); reset(Route.Main)
+            say(t("Semua data dihapus.", "All data deleted."))
         }
     }
 
     // --- Restore on a new phone ----------------------------------------------------------------
 
-    suspend fun restoreFromServer(mode: ServerMode, url: String, token: String, recoveryKey: String): Boolean {
+    /** Null when restored, else why not (shown as is). */
+    suspend fun restoreFromServer(mode: ServerMode, url: String, token: String, recoveryKey: String): String? {
+        // A failed restore puts the phone back where it was (e.g. still on its new vault after "Lanjutkan vault lama").
+        val before = listOf(prefs.serverMode, prefs.privateUrl, prefs.token, prefs.vaultId, prefs.syncCursor)
         prefs.disconnect(); prefs.serverMode = mode
         if (mode == ServerMode.Private) prefs.privateUrl = url
-        return try {
-            val ok = vault.restore(token, recoveryKey, android.os.Build.MODEL)
-            if (ok) { prefs.onboarded = true; runSync(); reloadSettings(); reset(Route.Main) }
-            ok
-        } catch (e: Exception) { false }
+        val r = try { vault.restore(token, recoveryKey, android.os.Build.MODEL) } catch (e: Exception) { null }
+        if (r == com.arthatis.wallet.sync.Vault.RestoreResult.Ok) { prefs.onboarded = true; runSync(); reloadSettings(); reset(Route.Main); return null }
+        prefs.serverMode = before[0] as ServerMode; prefs.privateUrl = before[1] as String
+        prefs.token = before[2] as String?; prefs.vaultId = before[3] as String?; prefs.syncCursor = before[4] as Long
+        reloadSettings()
+        return when (r) {
+            com.arthatis.wallet.sync.Vault.RestoreResult.BadCode -> t("Kode pemulihan salah atau kedaluwarsa. Minta kode baru.", "The recovery code is wrong or expired. Ask for a new one.")
+            com.arthatis.wallet.sync.Vault.RestoreResult.BadKey -> t("Recovery key tidak cocok. Kodenya masih berlaku, coba lagi.", "The recovery key doesn't match. The code still works; try again.")
+            com.arthatis.wallet.sync.Vault.RestoreResult.NoBackup -> t("Vault ini tidak punya cadangan recovery key di server, jadi datanya tidak bisa dibuka. Pilih Mulai baru untuk memakai email ini di vault baru.", "This vault has no recovery key backup on the server, so its data can't be opened. Choose Start over to use this email on a new vault.")
+            com.arthatis.wallet.sync.Vault.RestoreResult.TooManyTries -> t("Terlalu banyak percobaan dengan kode ini. Minta kode baru.", "Too many tries with this code. Ask for a new one.")
+            else -> t("Tidak bisa terhubung ke server.", "Can't reach the server.")
+        }
+    }
+
+    /**
+     * The email typed while registering (or verifying it in Security) belongs to another vault on this server, and the
+     * code proved it is the user's. The app asks: continue that vault (recovery key) or start over (it is deleted).
+     */
+    data class EmailConflict(val viaRegister: Boolean, val mode: ServerMode, val url: String, val email: String, val code: String)
+    private val _emailConflict = MutableStateFlow<EmailConflict?>(null)
+    val emailConflict: StateFlow<EmailConflict?> = _emailConflict
+    fun reportEmailConflict(c: EmailConflict) { _emailConflict.value = c }
+    fun dismissEmailConflict() { _emailConflict.value = null }
+    /** Bumped when "Mulai baru" moved the email to this vault, so Keamanan reloads its email state. */
+    private val _emailChanged = MutableStateFlow(0)
+    val emailChanged: StateFlow<Int> = _emailChanged
+
+    /** "Lanjutkan vault lama": a recovery code goes to the email and Pulihkan akun opens with server and email filled in. */
+    fun continueOldVault() {
+        val c = _emailConflict.value ?: return
+        _emailConflict.value = null
+        val server = if (c.mode == ServerMode.Hosted) com.arthatis.wallet.data.HOSTED_URL else c.url.trim().trimEnd('/')
+        viewModelScope.launch {
+            runCatching { com.arthatis.wallet.net.Http({ server }, { null }).call("POST", "/v1/recovery/request", kotlinx.serialization.json.buildJsonObject { put("email", kotlinx.serialization.json.JsonPrimitive(c.email.trim())) }, auth = false) }
+            _recoveryPrefill.value = RecoveryPrefill("", server, c.email.trim())
+            go(Route.Restore)
+        }
+    }
+
+    /** "Mulai baru": the old vault and its data are deleted on the server; this phone takes the email (and admin/hosted access). */
+    fun replaceOldVault() {
+        val c = _emailConflict.value ?: return
+        _emailConflict.value = null
+        viewModelScope.launch {
+            if (c.viaRegister) {
+                if (connectResult(c.mode, c.url, email = c.email, emailCode = c.code, replace = true) == null) say(t("Vault baru siap. Vault lama sudah dihapus.", "Your new vault is ready. The old one was deleted."))
+            } else {
+                val e = vault.verifyEmailCode(c.code, replace = true)
+                if (e == null) { prefs.recoveryEmail = c.email.trim().ifBlank { null }; reloadSettings(); _emailChanged.value++; say(t("Email dipindah ke vault ini. Vault lama sudah dihapus.", "The email moved to this vault. The old one was deleted.")) }
+                else say(gateMessage(e))
+            }
+        }
     }
 
     // --- Bareng -------------------------------------------------------------------------------

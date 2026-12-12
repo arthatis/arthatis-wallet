@@ -42,6 +42,8 @@ export const registerSchema = registerDeviceSchema.extend({
   /** Only on servers that gate registration by email (admin allowlist). */
   email: emailSchema.optional(),
   emailCode: z.string().regex(/^\d{6}$/).optional(),
+  /** The email belongs to another vault and the code proves it is yours: delete that vault and take its place. */
+  replace: z.boolean().optional(),
 });
 export const registerEmailSchema = z.object({ email: emailSchema });
 
@@ -70,10 +72,11 @@ export const linkApproveSchema = linkScanSchema.extend({
 });
 
 export const emailSetSchema = z.object({ email: emailSchema });
-export const emailVerifySchema = z.object({ code: z.string().regex(/^\d{6}$/) });
+export const emailVerifySchema = z.object({ code: z.string().regex(/^\d{6}$/), replace: z.boolean().optional() });
 export const recoveryBlobSchema = z.object({ blob: cipherSchema });
 export const recoveryRequestSchema = z.object({ email: emailSchema });
-export const recoveryVerifySchema = registerDeviceSchema.pick({ label: true }).extend({
+export const recoveryVerifySchema = z.object({ token: z.string().min(20).max(60) });
+export const recoveryCompleteSchema = registerDeviceSchema.pick({ label: true }).extend({
   token: z.string().min(20).max(60),
 });
 

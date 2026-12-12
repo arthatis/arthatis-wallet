@@ -132,6 +132,15 @@ class Repository(private val dao: WalletDao, private val clock: () -> Long = Sys
     /** Used after a restore or when connecting a server: push everything. */
     suspend fun markAllDirty() = dao.markAllDirty()
 
+    /** "Hapus semua data": tombstones for everything the user recorded (see [wipeLedgerWrites]); the vault and sign-in stay. */
+    suspend fun wipeData() {
+        val l = snapshot()
+        val w = com.arthatis.wallet.core.wipeLedgerWrites(l.wallets, l.categories, l.txs, l.recurring, l.budgets, l.overrides, now())
+        w.txs.forEach { saveTx(it) }; w.recurring.forEach { saveRecurring(it) }; w.budgets.forEach { saveBudget(it) }
+        w.overrides.forEach { saveOverride(it) }; w.categories.forEach { saveCategory(it) }; w.wallets.forEach { saveWallet(it) }
+        ensureDefaults()
+    }
+
     suspend fun eraseAll() {
         dao.clearRecords(); dao.clearGroups(); dao.clearKv()
     }
