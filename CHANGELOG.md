@@ -4,6 +4,9 @@ Versions follow [SemVer](https://semver.org). During `0.x` everything is a pre-r
 
 ## [0.6.0] — pre-release
 
+- **Fix: "Delete all data" no longer signs you out.** It deletes every wallet, transaction, recurring entry, budget and your own categories on the phone and, through sync, on the server and the web; default categories come back as shipped. You stay in the same vault. Before, it erased the phone's keys and server connection, so the phone left its vault.
+- **An email that already has a vault**: when you verify an email that belongs to another vault on the server (e.g. after resetting your phone), the app offers **Continue old vault** (recovery code + recovery key) or **Start over** (the old vault and its data are deleted; the email, admin rights and hosted access move to the new vault). New: `replace: true` on `POST /v1/devices` and `POST /v1/vault/email/verify`, and `email_in_use` answers carry `canReplace: true`.
+- **Fix: a wrong recovery key no longer burns the recovery code.** Recovery is now two steps: `POST /v1/recovery/verify {token}` shows the encrypted backup without using the code (up to 5 checks), and `POST /v1/recovery/complete {token, label}` uses it once the recovery key has opened the vault. The phone says whether the code, the recovery key or a missing backup is the problem.
 - **Web dashboard: smaller summary cards.** The Total balance and Bareng cards are about a third shorter and no longer stretch to match each other. Under the balance: net for the month, number of wallets, and the biggest spending category. The Bareng list is more compact.
 
 ## [0.5.0] — pre-release

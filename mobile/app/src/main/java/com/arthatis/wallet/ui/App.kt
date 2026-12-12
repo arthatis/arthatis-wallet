@@ -52,6 +52,7 @@ fun ArthatisApp(vm: AppViewModel, pickBackup: () -> Unit) {
         if (result == SnackbarResult.ActionPerformed) m.onAction?.invoke()
         vm.snackShown()
     }
+    EmailConflictDialogs(vm)
     BackHandler(stack.size > 1 || (route == Route.Main && tab != Tab.Home)) {
         if (stack.size > 1) vm.back() else vm.selectTab(Tab.Home)
     }

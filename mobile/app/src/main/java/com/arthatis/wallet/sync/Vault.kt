@@ -61,7 +61,7 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
      * Registers this phone as the first device of a new vault. No email, no account.
      * Never registers twice: if this phone already has a vault on the current server, it is reused.
      */
-    suspend fun connect(label: String, email: String? = null, emailCode: String? = null) {
+    suspend fun connect(label: String, email: String? = null, emailCode: String? = null, replace: Boolean = false) {
         ensureKeys()
         if (connected && prefs.vaultId != null) return
         val keys = prefs.deviceKeys!!
@@ -71,6 +71,8 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
                 put("label", label)
                 put("signPub", b64(keys.signPub)); put("boxPub", b64(keys.boxPub)); put("kemPub", b64(keys.kemPub))
                 if (!email.isNullOrBlank() && !emailCode.isNullOrBlank()) { put("email", email); put("emailCode", emailCode) }
+                // "Mulai baru": the email belongs to an old vault of the same person, which the server deletes.
+                if (replace) put("replace", true)
             },
             auth = false,
         )
@@ -184,8 +186,8 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
     } catch (e: ApiException) { e.code ?: "http_${e.status}" } catch (e: java.io.IOException) { "network" }
 
     /** Step 2: typing the code back proves the inbox is yours. Returns null on success or an error code. */
-    suspend fun verifyEmailCode(code: String): String? = try {
-        http.call("POST", "/v1/vault/email/verify", buildJsonObject { put("code", code) }); null
+    suspend fun verifyEmailCode(code: String, replace: Boolean = false): String? = try {
+        http.call("POST", "/v1/vault/email/verify", buildJsonObject { put("code", code); if (replace) put("replace", true) }); null
     } catch (e: ApiException) { e.code ?: "http_${e.status}" } catch (e: java.io.IOException) { "network" }
 
     suspend fun removeEmail() { http.call("DELETE", "/v1/vault/email") }
@@ -205,23 +207,31 @@ class Vault(private val prefs: Prefs, private val dao: WalletDao, val http: Http
         http.call("POST", "/v1/recovery/request", buildJsonObject { put("email", email) }, auth = false)
     }
 
-    /** Email token + recovery key → new device on the old vault, vault key unwrapped locally. */
-    suspend fun restore(emailToken: String, recoveryKeyText: String, label: String): Boolean {
-        val rk = Crypto.parseRecoveryKey(recoveryKeyText) ?: return false
-        val res = http.call(
-            "POST", "/v1/recovery/verify",
-            buildJsonObject { put("token", emailToken.trim()); put("label", label) },
-            auth = false,
-        )
-        val blob = (res["recoveryBlob"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content ?: return false
-        val vk = runCatching { Crypto.unwrapWithRecoveryKey(rk, Crypto.unb64(blob)) }.getOrNull() ?: return false
+    enum class RestoreResult { Ok, BadCode, BadKey, NoBackup, TooManyTries }
+
+    /**
+     * Email code + recovery key → new device on the old vault, vault key unwrapped locally. Two steps: the code is
+     * checked first (it stays usable), and used only once the recovery key has opened the vault, so a typo can be retried.
+     */
+    suspend fun restore(emailToken: String, recoveryKeyText: String, label: String): RestoreResult {
+        val rk = Crypto.parseRecoveryKey(recoveryKeyText) ?: return RestoreResult.BadKey
+        val check = try {
+            http.call("POST", "/v1/recovery/verify", buildJsonObject { put("token", emailToken.trim()) }, auth = false)
+        } catch (e: ApiException) {
+            return if (e.status == 429) RestoreResult.TooManyTries else RestoreResult.BadCode
+        }
+        val blob = (check["recoveryBlob"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content ?: return RestoreResult.NoBackup
+        val vk = runCatching { Crypto.unwrapWithRecoveryKey(rk, Crypto.unb64(blob)) }.getOrNull() ?: return RestoreResult.BadKey
+        val res = try {
+            http.call("POST", "/v1/recovery/complete", buildJsonObject { put("token", emailToken.trim()); put("label", label) }, auth = false)
+        } catch (e: ApiException) { return RestoreResult.BadCode }
         ensureKeys()
         prefs.vaultKey = vk
         prefs.vaultId = res["vaultId"]!!.jsonPrimitive.content
         prefs.token = res["token"]!!.jsonPrimitive.content
         prefs.syncCursor = 0
         prefs.recoveryCreated = true
-        return true
+        return RestoreResult.Ok
     }
 
     // --- Web link (QR) ---------------------------------------------------------------------

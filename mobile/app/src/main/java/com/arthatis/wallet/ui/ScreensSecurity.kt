@@ -62,7 +62,8 @@ fun SecurityScreen(vm: AppViewModel) {
     var emailCode by remember { mutableStateOf("") }
     var emailError by remember { mutableStateOf<String?>(null) }
     var emailBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(settings.connected) { if (settings.connected) runCatching { vm.vault.emailState() }.onSuccess { emailVerified = it.first; emailCodeSent = it.second && !it.first } }
+    val emailChanged by vm.emailChanged.collectAsState()
+    LaunchedEffect(settings.connected, emailChanged) { if (settings.connected) runCatching { vm.vault.emailState() }.onSuccess { emailVerified = it.first; emailCodeSent = it.second && !it.first } }
     val errCooldown = tr("Tunggu semenit sebelum meminta kode lagi.", "Wait a minute before asking for another code.")
     val errNoMail = tr("Server ini belum punya pengiriman email (SMTP). Hubungi pengelola server.", "This server has no email delivery (SMTP) configured. Ask the server admin.")
     val errWrong = tr("Kode salah.", "Wrong code.")
@@ -135,7 +136,9 @@ fun SecurityScreen(vm: AppViewModel) {
                     if (emailCodeSent) {
                         AppTextField(emailCode, { emailCode = it.filter(Char::isDigit).take(6); emailError = null }, tr("Kode 6 digit", "6-digit code"), keyboard = KeyboardType.Number, error = emailError != null)
                         AppButton(tr("Verifikasi", "Verify"), {
-                            scope.launch { emailBusy = true; val e = vm.vault.verifyEmailCode(emailCode); emailBusy = false; emailError = e?.let(::message); if (e == null) { vm.prefs.recoveryEmail = email.trim(); vm.reloadSettings(); emailVerified = true; emailCodeSent = false; emailCode = "" } }
+                            scope.launch { emailBusy = true; val e = vm.vault.verifyEmailCode(emailCode); emailBusy = false
+                                if (e == "email_in_use") { vm.reportEmailConflict(com.arthatis.wallet.AppViewModel.EmailConflict(false, vm.prefs.serverMode, vm.prefs.privateUrl, email.trim(), emailCode)); return@launch }
+                                emailError = e?.let(::message); if (e == null) { vm.prefs.recoveryEmail = email.trim(); vm.reloadSettings(); emailVerified = true; emailCodeSent = false; emailCode = "" } }
                         }, size = BtnSize.S, enabled = emailCode.length == 6, loading = emailBusy)
                     }
                     emailError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -300,7 +303,7 @@ fun DataBackupScreen(vm: AppViewModel, importPick: () -> Unit) {
             Hint(tr("Penyimpanan lokal: ${dbSize} KB.", "Local storage: ${dbSize} KB."))
             AppCard(padding = 20.dp) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr("Zona berbahaya", "Danger zone"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                Hint(tr("Hapus semua data di perangkat ini. Pastikan kamu sudah mengekspor cadangan.", "Delete all data on this device. Make sure you've exported a backup."))
+                Hint(tr("Hapus semua dompet dan transaksi, di HP ini dan di server. Kamu tetap masuk ke vault yang sama.", "Delete every wallet and transaction, here and on the server. You stay signed in to the same vault."))
                 AppButton(tr("Hapus semua data", "Delete all data"), { wipe = true }, Modifier.fillMaxWidth(), style = BtnStyle.Danger)
             } }
         }
@@ -319,7 +322,7 @@ fun DataBackupScreen(vm: AppViewModel, importPick: () -> Unit) {
         }) { Text(tr("Ekspor", "Export")) } },
         dismissButton = { androidx.compose.material3.TextButton({ askKey = false }) { Text(tr("Batal", "Cancel")) } },
     )
-    if (wipe) ConfirmDialog(tr("Hapus semua data?", "Delete all data?"), tr("Semua dompet dan transaksi di HP ini dihapus permanen. Salinan di server (jika ada) tidak ikut terhapus.", "Every wallet and transaction on this phone is deleted permanently. Any copy on the server is not deleted."), tr("Hapus", "Delete"), { wipe = false }) { wipe = false; vm.wipeEverything() }
+    if (wipe) ConfirmDialog(tr("Hapus semua data?", "Delete all data?"), tr("Semua dompet, transaksi, kategori buatanmu, anggaran, dan transaksi berulang dihapus permanen di HP ini dan di server. Kamu tetap masuk. Ekspor dulu bila perlu.", "Every wallet, transaction, your own categories, budgets and recurring entries are deleted permanently on this phone and on the server. You stay signed in. Export first if you need a copy."), tr("Hapus", "Delete"), { wipe = false }) { wipe = false; vm.wipeData() }
 }
 
 /** M13 */

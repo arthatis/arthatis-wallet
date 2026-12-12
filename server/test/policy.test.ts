@@ -63,6 +63,26 @@ describe("registration modes", () => {
     expect((await reg(ctx, { email: "sinta@example.com", emailCode: code })).status).toBe(403);
   });
 
+  it("email mode: a reset phone can start over with the email of its old vault, admin included", async () => {
+    const ctx = makeApp({ policy: { registrationDefault: "email" } });
+    const admin = (await reg(ctx)).json;
+    // the admin set a recovery email (not on the allowlist)
+    await ctx.call("PUT", "/v1/vault/email", { token: admin.token, body: { email: "boss@example.com" } });
+    const vcode = /(\d{6})/.exec(ctx.mails.at(-1)!.text!)![1]!;
+    await ctx.call("POST", "/v1/vault/email/verify", { token: admin.token, body: { code: vcode } });
+    ctx.clock.t += 120_000;
+    // the phone was reset: a code still comes because the address holds a vault
+    await ctx.call("POST", "/v1/register/email", { body: { email: "boss@example.com" } });
+    const code = /(\d{6})/.exec(ctx.mails.at(-1)!.text!)![1]!;
+    const taken = await reg(ctx, { email: "boss@example.com", emailCode: code });
+    expect(taken.json).toEqual({ error: "email_in_use", canReplace: true });
+    const ok = await reg(ctx, { email: "boss@example.com", emailCode: code, replace: true });
+    expect(ok.status).toBe(201);
+    const v = await ctx.call("GET", "/v1/vault", { token: ok.json.token });
+    expect(v.json.hasEmail).toBe(true); expect(v.json.isAdmin).toBe(true);
+    expect((await ctx.call("GET", "/v1/vault", { token: admin.token })).status).toBe(401);
+  });
+
   it("the admin can switch modes at runtime, but not to email without SMTP", async () => {
     const ctx = makeApp();
     const admin = (await reg(ctx)).json;

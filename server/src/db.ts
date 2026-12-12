@@ -180,6 +180,11 @@ CREATE TABLE vault_notices (
   PRIMARY KEY (vault_id, kind, for_until)
 );
 `,
+  /* 5: recovery codes are checked first and used only once the phone has unlocked the vault (verify, then complete),
+        so a wrong recovery key no longer burns the code; checks are counted instead. */
+  `
+ALTER TABLE magic_links ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 export function openDb(path: string): Db {
