@@ -61,7 +61,7 @@ class Session {
     const [p, vk] = await Promise.all([loadJson<Persisted>("session"), loadSecret("vaultKey")]);
     if (!p || !vk) return false;
     this.token = p.token; this.vaultId = p.vaultId; this.deviceId = p.deviceId; this.cursor = p.cursor; this.vaultKey = vk;
-    this.rows = new Map(p.rows.map((r) => [this.key(r.entity, r.id), r]));
+    this.rows = new Map((Array.isArray(p.rows) ? p.rows : []).map((r) => [this.key(r.entity, r.id), r]));
     return true;
   }
 

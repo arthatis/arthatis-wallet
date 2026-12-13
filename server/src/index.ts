@@ -38,6 +38,12 @@ const app = createApp(deps);
 // Unknown paths (e.g. /invite/<token>) fall back to index.html; the web app routes them client-side.
 if (env.WEB_DIR) {
   const root = env.WEB_DIR;
+  // HTML is always revalidated, so a browser picks up a new deploy at once; hashed /_astro/ files may be cached for good.
+  app.use("/*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("content-type")?.startsWith("text/html")) c.res.headers.set("cache-control", "no-cache");
+    else if (c.req.path.startsWith("/_astro/") && c.res.ok) c.res.headers.set("cache-control", "public, max-age=31536000, immutable");
+  });
   app.use("/*", serveStatic({ root }));
   app.get("*", serveStatic({ root, rewriteRequestPath: () => "/index.html" }));
 }

@@ -2,13 +2,16 @@
 // so a copied storage dump is useless without this browser profile. Unlinking deletes the whole database.
 const DB = "arthatis-web";
 
+// One shared connection: an unclosed connection blocks deleteDatabase, so unlinking could leave everything behind.
+let conn: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  conn ??= new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => { req.result.createObjectStore("kv"); };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { req.result.onversionchange = () => { req.result.close(); conn = null; }; resolve(req.result); };
+    req.onerror = () => { conn = null; reject(req.error); };
   });
+  return conn;
 }
 async function get<T>(k: string): Promise<T | undefined> {
   const db = await open();
@@ -45,7 +48,8 @@ export async function loadJson<T>(name: string): Promise<T | null> {
 }
 
 /** Unlink: drop the key and every cached byte. The server copy stays. */
-export function wipe(): Promise<void> {
+export async function wipe(): Promise<void> {
+  if (conn) { const c = conn; conn = null; try { (await c).close(); } catch { /* never opened */ } }
   return new Promise((resolve) => {
     const req = indexedDB.deleteDatabase(DB);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();

@@ -8,6 +8,7 @@ import * as P from "./pages";
 import { rootCategories } from "./categories";
 import { buildRates, cachedRates, fetchRates } from "./rates";
 import { session, onChange, type LinkState } from "./session";
+import { wipe } from "./storage";
 import QRCode from "qrcode";
 import pkg from "../../package.json";
 import { DEMO, demoGroupRows, installDemoGuard } from "./demo";
@@ -122,15 +123,25 @@ window.addEventListener("resize", () => fitAmounts());
 function render() {
   if (!session.linked) return;
   onLogin = false;
-  try { renderShell(); } catch (e) {
-    // Never a blank page: if a page fails to draw (e.g. data from an older version), say so and offer a way out.
-    console.error(e);
-    root.innerHTML = `<div class="login"><div class="right"><div class="panel">${emptyState("worried", t("Halaman ini gagal ditampilkan.", "This page couldn't be shown."))}
-      <p class="muted small">${t("Coba muat ulang. Bila tetap gagal, putuskan browser ini lalu pindai QR baru dari HP; datamu tetap aman di HP dan server.", "Try reloading. If it still fails, unlink this browser and scan a new QR from your phone; your data stays safe on the phone and server.")}</p>
-      <div class="chips"><button class="btn" id="fail-reload">${t("Muat ulang", "Reload")}</button><button class="btn outlined" id="fail-unlink">${t("Putuskan browser ini", "Unlink this browser")}</button></div></div></div></div>`;
-    $("#fail-reload")?.addEventListener("click", () => location.reload());
-    $("#fail-unlink")?.addEventListener("click", async () => { await session.logout(true); await renderLogin(); });
-  }
+  try { renderShell(); } catch (e) { showFailure(e); }
+}
+
+/**
+ * Never a blank page: if starting up or drawing fails (e.g. data cached by an older version), say so and offer a way out.
+ * Unlink wipes this browser's storage directly, so it works even when the stored session itself is what breaks.
+ */
+function showFailure(e: unknown) {
+  console.error(e);
+  try { applyTheme(); } catch { /* keep going */ }
+  root.innerHTML = `<div class="login"><div class="right"><div class="panel">${emptyState("worried", t("Halaman ini gagal ditampilkan.", "This page couldn't be shown."))}
+    <p class="muted small">${t("Coba muat ulang. Bila tetap gagal, putuskan browser ini lalu pindai QR baru dari HP; datamu tetap aman di HP dan server.", "Try reloading. If it still fails, unlink this browser and scan a new QR from your phone; your data stays safe on the phone and server.")}</p>
+    <div class="chips"><button class="btn" id="fail-reload">${t("Muat ulang", "Reload")}</button><button class="btn outlined" id="fail-unlink">${t("Putuskan browser ini", "Unlink this browser")}</button></div></div></div></div>`;
+  $("#fail-reload")?.addEventListener("click", () => location.reload());
+  $("#fail-unlink")?.addEventListener("click", async () => {
+    await session.logout(true).catch(() => {});
+    await wipe();
+    location.reload();
+  });
 }
 
 function renderShell() {
@@ -448,7 +459,9 @@ async function sendChat(c: P.Ctx) {
 let subscribed = false;
 async function boot() {
   applyTheme(); document.documentElement.lang = lang();
-  if (!(await session.restore())) { await renderLogin(); return; }
+  let restored = false;
+  try { restored = await session.restore(); } catch (e) { showFailure(e); return; }
+  if (!restored) { await renderLogin(); return; }
   render();
   if (DEMO) {
     if (!subscribed) { subscribed = true; installDemoGuard(root); }
@@ -466,4 +479,8 @@ window.addEventListener("hashchange", () => {
   if (p && p !== page && (p === "security" || p === "admin" || p === "currencies" || NAV.some((n) => n[0] === p))) { page = p; openGroup = null; render(); if (p === "admin") void refreshAdmin(); }
 });
 if (!DEMO) void loadApiKey().then((k) => { apiKey = k; if (page === "ai") render(); });
-void boot();
+// Last line of defence: an error nobody caught while the page is still empty shows the way out instead of a black screen.
+const emptyRoot = () => !root.firstElementChild;
+window.addEventListener("error", (e) => { if (emptyRoot()) showFailure(e.error ?? e.message); });
+window.addEventListener("unhandledrejection", (e) => { if (emptyRoot()) showFailure(e.reason); });
+void boot().catch(showFailure);
